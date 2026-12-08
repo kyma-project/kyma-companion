@@ -316,6 +316,111 @@ class TestDataSanitizer:
                     ],
                 },
             ),
+            # Secret with last-applied-configuration annotation containing base64 data values
+            (
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": "my-secret",
+                        "annotations": {
+                            "kubectl.kubernetes.io/last-applied-configuration": (
+                                '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"my-secret"},'
+                                '"data":{"password":"c3VwZXItc2VjcmV0","token":"dG9rZW4tdmFsdWU="}}'
+                            ),
+                            "other-annotation": "keep-me",
+                        },
+                    },
+                    "data": {
+                        "password": "c3VwZXItc2VjcmV0",
+                        "token": "dG9rZW4tdmFsdWU=",
+                    },
+                },
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": "my-secret",
+                        "annotations": {"other-annotation": "keep-me"},
+                    },
+                    "data": {},
+                },
+            ),
+            # Secret with last-applied-configuration as the only annotation (annotations key removed entirely)
+            (
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": "tls-secret",
+                        "annotations": {
+                            "kubectl.kubernetes.io/last-applied-configuration": (
+                                '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"tls-secret"},'
+                                '"data":{"tls.crt":"Y2VydC1kYXRh","tls.key":"a2V5LWRhdGE="}}'
+                            ),
+                        },
+                    },
+                    "data": {"tls.crt": "Y2VydC1kYXRh", "tls.key": "a2V5LWRhdGE="},
+                },
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {"name": "tls-secret"},
+                    "data": {},
+                },
+            ),
+            # Secret with managedFields in metadata
+            (
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": "my-secret",
+                        "managedFields": [{"manager": "kubectl", "operation": "Apply"}],
+                    },
+                    "data": {"key": "dmFsdWU="},
+                },
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {"name": "my-secret"},
+                    "data": {},
+                },
+            ),
+            # SecretList where each item has last-applied-configuration
+            (
+                {
+                    "apiVersion": "v1",
+                    "kind": "SecretList",
+                    "items": [
+                        {
+                            "apiVersion": "v1",
+                            "kind": "Secret",
+                            "metadata": {
+                                "name": "secret1",
+                                "annotations": {
+                                    "kubectl.kubernetes.io/last-applied-configuration": (
+                                        '{"data":{"key":"dmFsdWU="}}'
+                                    ),
+                                },
+                            },
+                            "data": {"key": "dmFsdWU="},
+                        },
+                    ],
+                },
+                {
+                    "apiVersion": "v1",
+                    "kind": "SecretList",
+                    "items": [
+                        {
+                            "apiVersion": "v1",
+                            "kind": "Secret",
+                            "metadata": {"name": "secret1"},
+                            "data": {},
+                        },
+                    ],
+                },
+            ),
         ],
     )
     def test_sanitize_k8s_secrets(self, k8s_resource, expected_results):
