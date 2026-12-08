@@ -399,9 +399,7 @@ class TestDataSanitizer:
                             "metadata": {
                                 "name": "secret1",
                                 "annotations": {
-                                    "kubectl.kubernetes.io/last-applied-configuration": (
-                                        '{"data":{"key":"dmFsdWU="}}'
-                                    ),
+                                    "kubectl.kubernetes.io/last-applied-configuration": ('{"data":{"key":"dmFsdWU="}}'),
                                 },
                             },
                             "data": {"key": "dmFsdWU="},
