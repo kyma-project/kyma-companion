@@ -16,7 +16,9 @@ logger = get_logger(__name__)
 class PublicKeyRequest(BaseModel):
     """Request model for storing a client public key for a session."""
 
-    public_key: str = Field(..., min_length=1, description="Client public key")
+    # A P-256 uncompressed public key in base64 is 88 chars; 512 is a generous upper bound
+    # that rejects clearly oversized payloads while accommodating any real EC key encoding.
+    public_key: str = Field(..., min_length=1, max_length=512, description="Client public key")
 
 
 class PublicKeyResponse(BaseModel):
