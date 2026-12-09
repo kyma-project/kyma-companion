@@ -255,6 +255,8 @@ class DataSanitizer(metaclass=SingletonMeta):
         if "items" in obj:  # SecretList
             obj["items"] = [self._sanitize_secret(item) for item in obj["items"]]
         else:  # Secret
+            obj = self._remove_last_applied_configuration(obj)
+            obj = self._remove_managed_fields_in_metadata(obj)
             if "data" in obj:
                 obj["data"] = {}
             if "stringData" in obj:
