@@ -1,0 +1,16 @@
+{
+  "models": [],
+  "ALLOWED_K8S_DOMAINS": ["smoke.invalid"],
+  "AICORE_AUTH_URL": "http://127.0.0.1:1",
+  "AICORE_BASE_URL": "http://127.0.0.1:1",
+  "AICORE_CLIENT_ID": "smoke-test",
+  "AICORE_CLIENT_SECRET": "synthetic-value",
+  "AICORE_RESOURCE_GROUP": "default",
+  "DATABASE_URL": "127.0.0.1",
+  "DATABASE_PORT": 1,
+  "DATABASE_USER": "smoke-test",
+  "DATABASE_PASSWORD": "synthetic-value",
+  "REDIS_HOST": "127.0.0.1",
+  "REDIS_PORT": 1,
+  "REDIS_SSL_ENABLED": false
+}
