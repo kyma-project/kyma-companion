@@ -7,6 +7,7 @@ Covers:
 - build_kyma_a2a_app() factory
 """
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -92,6 +93,60 @@ class TestKymaAgentExecutorExecute:
     def event_queue(self):
         """Return an in-memory event queue."""
         return EventQueueLegacy()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "url, domains",
+        [
+            ("http://api.example.com", ["example.com"]),
+            ("https://attacker.invalid", ["example.com"]),
+            ("https://api.example.com", []),
+            ("https://deceptiveexample.com", ["example.com"]),
+        ],
+    )
+    async def test_decrypted_destination_rejected_before_cluster_side_effects(
+        self, executor, event_queue, url, domains, monkeypatch
+    ):
+        """Real decrypt/model and constructor boundaries reject caller URLs without cluster IO."""
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", domains)
+        ctx = _make_request_context(
+            metadata={
+                "x-session-id": "synthetic-session",
+                "x-encrypted-key": "synthetic-key",
+                "x-client-iv": "synthetic-iv",
+                "x-target-cluster-encrypted": "synthetic-envelope",
+            }
+        )
+        payload = json.dumps(
+            {
+                "x-cluster-url": url,
+                "x-cluster-certificate-authority-data": "c3ludGhldGlj",
+                "x-k8s-authorization": "synthetic-token",
+                "allowed_domains": ["attacker.invalid", "deceptiveexample.com", "example.com"],
+                "ALLOWED_K8S_DOMAINS": ["attacker.invalid"],
+            }
+        )
+        with (
+            patch("routers.kyma_agent_a2a.init_config"),
+            patch("routers.kyma_agent_a2a.Redis"),
+            patch("routers.kyma_agent_a2a.EncryptionCache"),
+            patch("routers.common.KeyStore"),
+            patch("routers.common.Encryption") as encryption,
+            patch("routers.kyma_agent_a2a.DataSanitizer"),
+            patch("services.k8s.tempfile.NamedTemporaryFile") as files,
+            patch("services.k8s.ssl.create_default_context") as tls,
+            patch("services.k8s.client.api_client.ApiClient") as transport,
+            patch("services.k8s.aiohttp.ClientSession") as session,
+            patch("routers.kyma_agent_a2a.KymaReActAgent") as agent,
+            patch("routers.kyma_agent_a2a.load_conversation_history", new_callable=AsyncMock) as history,
+        ):
+            encryption.return_value.decrypt = AsyncMock(return_value=payload)
+            with pytest.raises(InternalError) as error:
+                await executor.execute(ctx, event_queue)
+            # Keep the A2A error convention while the cause proves policy rejection.
+            assert isinstance(error.value.__cause__, ValueError)
+            for side_effect in (files, tls, transport, session, agent, history):
+                side_effect.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_raises_invalid_params_when_message_is_none(self, executor, event_queue):
