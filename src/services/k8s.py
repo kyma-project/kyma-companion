@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import aiohttp
 from kubernetes import client, dynamic
 from pydantic import BaseModel, ConfigDict, Field
+from urllib3.util import Retry
 
 from services.data_sanitizer import IDataSanitizer
 from services.k8s_constants import (
@@ -102,11 +103,17 @@ class K8sAuthHeaders(BaseModel):
         Fails closed: an empty allowlist or a non-https URL is never allowed.
         """
         allowed_domains = get_allowed_k8s_domains()
-        if len(allowed_domains) == 0:
-            logger.error("ALLOWED_K8S_DOMAINS is empty. Rejecting cluster URL.")
+        if not allowed_domains or "" in allowed_domains:
+            logger.error("ALLOWED_K8S_DOMAINS is empty or contains blank entries. Rejecting cluster URL.")
             return False
 
         try:
+            # Reject ambiguous base URLs before urllib.parse, aiohttp/yarl or urllib3
+            # can interpret credentials, control characters or separators differently.
+            if any(char.isspace() or char < " " or char == "\x7f" for char in self.x_cluster_url):
+                return False
+            if "\\" in self.x_cluster_url:
+                return False
             # parse the URL to get the domain
             parsed_url = urlparse(self.x_cluster_url)
             if not parsed_url or not parsed_url.hostname:
@@ -114,8 +121,12 @@ class K8sAuthHeaders(BaseModel):
 
             if parsed_url.scheme.lower() != REQUIRED_CLUSTER_URL_SCHEME:
                 return False
+            if parsed_url.username is not None or parsed_url.password is not None:
+                return False
+            if parsed_url.query or parsed_url.fragment or parsed_url.port == 0:
+                return False
 
-            domain = parsed_url.hostname.strip("/")
+            domain = parsed_url.hostname
             # if hostname ends with any of the allowed domains, return True
             return any(
                 domain.endswith(f".{allowed_domain}") or domain == allowed_domain for allowed_domain in allowed_domains
@@ -275,7 +286,11 @@ class K8sClient:
         data_sanitizer: IDataSanitizer | None = None,
     ):
         """Initialize the K8sClient object."""
-        self.k8s_auth_headers = k8s_auth_headers
+        # All callers, including A2A and new(), must pass the server's URL policy
+        # before creating certificate files, SSL contexts or transport clients.
+        # Keep a snapshot so mutations of the caller's model cannot change the host.
+        self.k8s_auth_headers = k8s_auth_headers.model_copy(deep=True)
+        self.k8s_auth_headers.validate_headers()
 
         with tempfile.NamedTemporaryFile(delete=False) as ca_file:
             ca_file.write(self.k8s_auth_headers.get_decoded_certificate_authority_data())
@@ -340,6 +355,10 @@ class K8sClient:
         conf.host = self.get_api_server()
         conf.verify_ssl = True
         conf.ssl_ca_cert = self.ca_temp_filename
+        # The dynamic client uses urllib3 for discovery and resource requests.
+        # Return 3xx responses to Kubernetes' normal ApiException handling without
+        # following Location, while retaining the default retry budget for failures.
+        conf.retries = Retry.DEFAULT.new(redirect=0, raise_on_redirect=False)
 
         if self.k8s_auth_headers.get_auth_type() == AuthType.CLIENT_CERTIFICATE:
             conf.cert_file = self.client_cert_temp_filename
@@ -391,7 +410,7 @@ class K8sClient:
 
                 # fetch the next batch of items.
                 next_url = get_url_for_paged_request(base_url, continue_token)
-                async with session.get(url=next_url, ssl=self.client_ssl_context) as response:
+                async with session.get(url=next_url, ssl=self.client_ssl_context, allow_redirects=False) as response:
                     # Check if the response status is not OK.
                     if response.status != HTTPStatus.OK:
                         error_text = await response.text()
@@ -984,6 +1003,7 @@ class K8sClient:
                 f"{self.get_api_server()}/{uri.lstrip('/')}",
                 headers=self._get_auth_headers(),
                 ssl=self.client_ssl_context,
+                allow_redirects=False,
             ) as response,
         ):
             # Check if the response status is not OK.
