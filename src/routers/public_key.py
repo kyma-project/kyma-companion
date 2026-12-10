@@ -2,9 +2,10 @@ from http import HTTPStatus
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from routers.common import API_PREFIX
+from services.encryption import decode_client_public_key
 from services.encryption_cache import EncryptionCache, get_encryption_cache
 from services.key_store import KeyStore
 from utils.logging import get_logger
@@ -16,9 +17,15 @@ logger = get_logger(__name__)
 class PublicKeyRequest(BaseModel):
     """Request model for storing a client public key for a session."""
 
-    # A P-256 uncompressed public key in base64 is 88 chars; 512 is a generous upper bound
-    # that rejects clearly oversized payloads while accommodating any real EC key encoding.
+    # Retain the request-size bound, then validate the P-521 wire format used by ECDH.
     public_key: str = Field(..., min_length=1, max_length=512, description="Client public key")
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_public_key(cls, value: str) -> str:
+        """Reject invalid keys before generating a session or persisting data in Redis."""
+        decode_client_public_key(value)
+        return value
 
 
 class PublicKeyResponse(BaseModel):
