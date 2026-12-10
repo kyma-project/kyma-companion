@@ -82,7 +82,7 @@ The Kyma Companion service connects to Redis using the following separate settin
 | `REDIS_USER` | empty | Named Redis ACL user. If empty, the client authenticates only with the password (default user). |
 | `REDIS_PASSWORD` | empty | Password for the Redis user. |
 | `REDIS_DB_NUMBER` | `0` | Redis database number. |
-| `REDIS_SSL_ENABLED` | `false` | Boolean: `true`/`false`, `1`/`0`, `yes`/`no`, or `on`/`off`. Any other value stops the service at startup. |
+| `REDIS_SSL_ENABLED` | `false` | Boolean: `true`/`false`, `1`/`0`, `yes`/`no`, or `on`/`off` (case-insensitive, surrounding whitespace ignored). An empty value means `false`. Any other value stops the service at startup. |
 
 `REDIS_URL` is used only by the black-box evaluation tests in `tests/blackbox`, which connect to Redis with a URL. Use the `rediss://` scheme in that URL for a TLS connection.
 
@@ -90,7 +90,7 @@ The Kyma Companion service connects to Redis using the following separate settin
 
 - **Dev, stage, and prod:** Redis requires TLS. Set `REDIS_SSL_ENABLED=true`. The service then verifies the server certificate and host name against the CA certificate at `/etc/secret/ca.crt` and requires TLS 1.3 or later. Certificate verification cannot be disabled.
 - **Authentication:** TLS encrypts the connection but does not authenticate the client. Configure `REDIS_USER` and `REDIS_PASSWORD` as the Redis server for your landscape requires.
-- **Local development (exception):** The defaults (`localhost`, no TLS, no credentials) are intended only for a Redis server on your own machine. Don't use them against a remote Redis server, because conversation data and credentials would be sent unencrypted.
+- **Local development (exception):** The defaults (`localhost`, no TLS, no credentials) are intended only for a Redis server on your own machine. Don't use them against a remote Redis server, because conversation data and credentials would be sent unencrypted. If TLS is disabled for a host other than `localhost` or a loopback address, the service logs a warning at startup.
 - **Evaluation (exception):** The evaluation workflow deploys a Redis server in a CI cluster, requests disabled authentication, and connects with a plain `redis://` URL. This setup is only for evaluation runs. Don't use it as a model for any landscape.
 
 ### Running Kyma Companion Locally
