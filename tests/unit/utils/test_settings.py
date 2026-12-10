@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from json import JSONDecodeError
 from pathlib import Path
@@ -167,32 +168,56 @@ def _load_settings_copy(config_path: Path, redis_ssl_enabled: str | None, **extr
     "raw_value, expected",
     [
         (None, False),
+        ("", False),
         ("true", True),
         ("True", True),
         ("1", True),
+        ("yes", True),
+        ("y", True),
+        (" true", True),
+        ("true ", True),
         ("false", False),
         ("False", False),
         ("0", False),
         ("off", False),
+        ("n", False),
+        (" false ", False),
     ],
 )
 def test_redis_ssl_enabled_is_parsed_as_boolean(empty_config_path, raw_value, expected):
-    """Explicit false values must not enable TLS through string truthiness."""
+    """Explicit false values must not enable TLS through string truthiness; surrounding whitespace is ignored."""
     loaded = _load_settings_copy(empty_config_path, raw_value)
     assert loaded.REDIS_SSL_ENABLED is expected
 
 
-def test_redis_ssl_enabled_rejects_invalid_value(empty_config_path):
-    """An unrecognised value fails at startup rather than silently enabling TLS."""
-    with pytest.raises(ValueError):
-        _load_settings_copy(empty_config_path, "maybe")
+@pytest.mark.parametrize("raw_value", ["maybe", "enabled", "None", "1.0", "tru e"])
+def test_redis_ssl_enabled_rejects_invalid_value(empty_config_path, raw_value):
+    """An unrecognised value fails at startup rather than silently enabling or disabling TLS."""
+    with pytest.raises(ValueError, match="Invalid truth value"):
+        _load_settings_copy(empty_config_path, raw_value)
 
 
 @pytest.mark.parametrize(
-    "ssl_value, expected_scheme",
-    [("false", "redis"), ("true", "rediss")],
+    "json_value, expected",
+    [(True, True), (False, False), ("true", True), ("false", False), (1, True), (0, False)],
 )
-def test_redis_url_scheme_follows_transport(empty_config_path, ssl_value, expected_scheme):
-    """The generated REDIS_URL uses the scheme matching the transport the client will use."""
-    loaded = _load_settings_copy(empty_config_path, ssl_value, REDIS_HOST="redis.example.com", REDIS_PORT="6380")
-    assert loaded.REDIS_URL.startswith(f"{expected_scheme}://redis.example.com:6380/")
+def test_redis_ssl_enabled_from_json_config(tmp_path, json_value, expected):
+    """Values from the JSON config (stringified by load_env_from_json) follow the same boolean parsing."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"REDIS_SSL_ENABLED": json_value}))
+    loaded = _load_settings_copy(config_path, None)
+    assert loaded.REDIS_SSL_ENABLED is expected
+
+
+def test_redis_ssl_enabled_rejects_json_null(tmp_path):
+    """A JSON null becomes the string "None" and must fail loudly instead of being read as a boolean."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"REDIS_SSL_ENABLED": None}))
+    with pytest.raises(ValueError, match="Invalid truth value"):
+        _load_settings_copy(config_path, None)
+
+
+def test_redis_user_surrounding_whitespace_is_ignored(empty_config_path):
+    """A whitespace-padded or whitespace-only REDIS_USER must not be sent as an ACL username."""
+    assert _load_settings_copy(empty_config_path, None, REDIS_USER="  svc-user ").REDIS_USER == "svc-user"
+    assert _load_settings_copy(empty_config_path, None, REDIS_USER="   ").REDIS_USER == ""

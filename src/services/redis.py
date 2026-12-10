@@ -1,3 +1,4 @@
+import ipaddress
 import ssl
 from collections.abc import Callable
 
@@ -78,7 +79,22 @@ class Redis(metaclass=SingletonMeta):
         return self.connection
 
 
+def _is_loopback_host(host: str) -> bool:
+    """Return True if the host is localhost or a loopback IP address."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def _get_redis_connection() -> AsyncRedis:
+    if not REDIS_SSL_ENABLED and not _is_loopback_host(str(REDIS_HOST)):
+        logger.warning(
+            f"Redis TLS is disabled (REDIS_SSL_ENABLED is false) for non-loopback host '{REDIS_HOST}'. "
+            "Credentials and conversation data are sent unencrypted. Enable TLS outside local development."
+        )
     return AsyncRedis(
         host=str(REDIS_HOST),
         port=REDIS_PORT,
