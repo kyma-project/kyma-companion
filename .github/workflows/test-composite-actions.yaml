@@ -12,6 +12,8 @@ on:
       - main
     paths:
       - ".github/actions/**"
+      - ".github/scripts/**"
+      - ".github/ci-tools/**"
 
 permissions: read-all
 
@@ -62,3 +64,45 @@ jobs:
       - name: Verify installation
         working-directory: tests/blackbox
         run: poetry run python --version
+
+  test-install-poetry:
+    name: Test install-poetry action
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Extract Python version
+        id: python-version
+        run: ./scripts/shell/extract-python-version.sh
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Run install-poetry
+        uses: ./.github/actions/install-poetry
+
+      - name: Verify Poetry is available and pinned
+        run: |
+          poetry --version
+          poetry --version | grep -F "$(sed -n 's/^poetry==\([0-9.]*\).*/\1/p' .github/ci-tools/poetry-requirements.txt)"
+
+  test-setup-k3d-kubectl:
+    name: Test setup-k3d and setup-kubectl actions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run setup-kubectl
+        uses: ./.github/actions/setup-kubectl
+
+      - name: Run setup-k3d
+        uses: ./.github/actions/setup-k3d
+
+      - name: Verify tools are available
+        run: |
+          kubectl version --client
+          k3d version

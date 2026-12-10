@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+
+##############################################################################
+# Download a file over HTTPS and verify its SHA-256 digest BEFORE it is made
+# available at the destination path. The downloaded content is never executed
+# by this script. On any failure nothing is left at the destination.
+#
+# Usage:
+#   download-verified.sh --url <https-url> --sha256 <64-hex-digest> --output <path> [--mode <chmod-mode>]
+#
+# Exit codes:
+#   0  downloaded and verified
+#   2  usage error, or missing/malformed expected digest (nothing is downloaded)
+#   3  download failed
+#   4  digest mismatch
+#   5  no SHA-256 tool available
+#
+# Test hook: CI_DOWNLOAD_ALLOWED_PROTOCOLS overrides curl's --proto value
+# (default "=https"). Only the tests under .github/scripts/tests set it.
+##############################################################################
+
+set -o nounset
+set -o errexit
+set -E
+set -o pipefail
+
+url=""
+expected=""
+output=""
+mode="0755"
+
+die() {
+  local code="$1"
+  shift
+  echo "download-verified: ERROR: $*" >&2
+  exit "$code"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --url) url="${2:-}"; shift 2 ;;
+    --sha256) expected="${2:-}"; shift 2 ;;
+    --output) output="${2:-}"; shift 2 ;;
+    --mode) mode="${2:-}"; shift 2 ;;
+    *) die 2 "unknown argument: $1" ;;
+  esac
+done
+
+[[ -n "$url" ]] || die 2 "--url is required"
+[[ -n "$output" ]] || die 2 "--output is required"
+if [[ ! "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  die 2 "missing or malformed expected SHA-256 digest for ${url} (refusing to download)"
+fi
+expected="$(printf '%s' "$expected" | tr 'A-F' 'a-f')"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  hash_cmd=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+  hash_cmd=(shasum -a 256)
+else
+  die 5 "neither sha256sum nor shasum is available"
+fi
+
+out_dir="$(dirname -- "$output")"
+mkdir -p -- "$out_dir"
+tmp_dir="$(mktemp -d "${out_dir}/.download-verified.XXXXXX")"
+cleanup() { rm -rf -- "$tmp_dir"; }
+trap cleanup EXIT
+
+payload="${tmp_dir}/payload"
+if ! curl --fail --silent --show-error --location \
+  --proto "${CI_DOWNLOAD_ALLOWED_PROTOCOLS:-=https}" --proto-redir "=https" --tlsv1.2 \
+  --retry 3 --retry-connrefused --connect-timeout 20 --max-time 300 \
+  --output "$payload" -- "$url"; then
+  die 3 "download failed: ${url}"
+fi
+
+actual="$("${hash_cmd[@]}" "$payload" | awk '{print $1}')"
+if [[ "$actual" != "$expected" ]]; then
+  die 4 "SHA-256 mismatch for ${url}: expected ${expected}, got ${actual}"
+fi
+
+chmod "$mode" "$payload"
+mv -f -- "$payload" "$output"
+echo "download-verified: OK ${url} -> ${output} (sha256 ${actual})"

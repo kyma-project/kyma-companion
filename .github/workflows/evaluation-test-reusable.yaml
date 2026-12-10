@@ -33,7 +33,6 @@ on:
 # global env variables.
 env:
   DOCKER_TIMEOUT: 30
-  K3D_VERSION: "v5.9.0" # Required K3d version.
   K3S_IMAGE: ${{ inputs.K3S_IMAGE }}
 jobs:
   evaluation-tests:
@@ -51,23 +50,10 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: K3d Setup - Install Kubectl CLI
-        run: |
-          curl -LO "https://storage.googleapis.com/kubernetes-release/release/$(curl -s https://storage.googleapis.com/kubernetes-release/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x ./kubectl
-          mv ./kubectl /usr/local/bin/kubectl
-          kubectl version --client
+        uses: kyma-project/kyma-companion/.github/actions/setup-kubectl@main
 
       - name: K3d Setup - Install K3d CLI
-        id: install-k3d
-        run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=${K3D_VERSION} bash
-          k3d --version
-          k3d_version=$(k3d --version | cut -d " " -f 3 | head -1 | xargs)
-          if [ "$k3d_version" != "${K3D_VERSION}" ]; then
-            echo "K3d version is not correct. Expected: ${K3D_VERSION}, got: $k3d_version"
-            exit 1
-          fi
-          echo "K3d version is correct: $k3d_version"
+        uses: kyma-project/kyma-companion/.github/actions/setup-k3d@main
 
       - name: K3d Setup - Provision K3d cluster
         run: |
@@ -112,7 +98,7 @@ jobs:
 
       - name: KIM CRD Setup - Install Runtime CRD
         run: |
-          kubectl apply -f https://raw.githubusercontent.com/kyma-project/kyma-infrastructure-manager/refs/heads/main/config/crd/bases/infrastructuremanager.kyma-project.io_runtimes.yaml
+          kubectl apply -f https://raw.githubusercontent.com/kyma-project/kyma-infrastructure-manager/refs/heads/main/config/crd/bases/infrastructuremanager.kyma-project.io_runtimes.yaml # ci-guard-allow: data-only CRD manifest, not an executable
 
       - name: KIM CRD Setup - Create kcp-system namespace and apply test Runtime CRs
         run: |
