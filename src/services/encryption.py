@@ -24,6 +24,19 @@ from services.encryption_cache import IEncryptionCache
 _ECDH_CURVE = ec.SECP521R1()
 _HKDF_INFO = b"ecdh-key-exchange"
 _AES_GCM_NONCE_SIZE = 12
+_PUBLIC_KEY_POINT_SIZE = 133
+_UNCOMPRESSED_POINT_PREFIX = 4
+
+
+def decode_client_public_key(public_key_b64: str) -> ec.EllipticCurvePublicKey:
+    """Validate the wire-format client public key used by registration and ECDH."""
+    try:
+        point = base64.b64decode(public_key_b64, validate=True)
+        if len(point) != _PUBLIC_KEY_POINT_SIZE or point[0] != _UNCOMPRESSED_POINT_PREFIX:
+            raise ValueError("Invalid point encoding")
+        return ec.EllipticCurvePublicKey.from_encoded_point(_ECDH_CURVE, point)
+    except ValueError as error:
+        raise ValueError("Client public key must be a base64-encoded uncompressed P-521 point") from error
 
 
 class Encryption:
@@ -86,10 +99,7 @@ class Encryption:
         The client public key must be the raw uncompressed EC point
         (133 bytes for P-521), base64-encoded.
         """
-        client_public_key = ec.EllipticCurvePublicKey.from_encoded_point(
-            _ECDH_CURVE,
-            base64.b64decode(client_public_key_b64),
-        )
+        client_public_key = decode_client_public_key(client_public_key_b64)
         shared_secret = self._private_key.exchange(ec.ECDH(), client_public_key)
         return HKDF(
             algorithm=SHA384(),
