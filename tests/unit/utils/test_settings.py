@@ -1,3 +1,5 @@
+import importlib.util
+import json
 import os
 from json import JSONDecodeError
 from pathlib import Path
@@ -5,6 +7,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
+from utils import settings as settings_module
 from utils.settings import (
     RAG_NUM_QUERIES,
     RAG_TOP_K,
@@ -131,3 +134,90 @@ def test_validate_allowed_k8s_domains(description, domains, should_raise):
             validate_allowed_k8s_domains(domains)
     else:
         assert validate_allowed_k8s_domains(domains) is None, description
+
+
+@pytest.fixture
+def empty_config_path(tmp_path: Path) -> Path:
+    """An empty JSON config, so executing settings never picks up values from a developer or CI config file."""
+    path = tmp_path / "config.json"
+    path.write_text("{}")
+    return path
+
+
+def _load_settings_copy(config_path: Path, redis_ssl_enabled: str | None, **extra_env: str):
+    """Execute a private copy of utils.settings under a patched environment.
+
+    The shared utils.settings module is left untouched, so other tests keep their imported constants.
+    CONFIG_PATH points at an empty config, because load_env_from_json() would otherwise overwrite the patched
+    environment with values from the real configuration file.
+    """
+    env = {"REDIS_USER": "", "REDIS_PASSWORD": "", "CONFIG_PATH": str(config_path), **extra_env}
+    with patch.dict(os.environ, env):
+        if redis_ssl_enabled is None:
+            os.environ.pop("REDIS_SSL_ENABLED", None)
+        else:
+            os.environ["REDIS_SSL_ENABLED"] = redis_ssl_enabled
+        spec = importlib.util.spec_from_file_location("settings_copy_for_test", settings_module.__file__)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+@pytest.mark.parametrize(
+    "raw_value, expected",
+    [
+        (None, False),
+        ("", False),
+        ("true", True),
+        ("True", True),
+        ("1", True),
+        ("yes", True),
+        ("y", True),
+        (" true", True),
+        ("true ", True),
+        ("false", False),
+        ("False", False),
+        ("0", False),
+        ("off", False),
+        ("n", False),
+        (" false ", False),
+    ],
+)
+def test_redis_ssl_enabled_is_parsed_as_boolean(empty_config_path, raw_value, expected):
+    """Explicit false values must not enable TLS through string truthiness; surrounding whitespace is ignored."""
+    loaded = _load_settings_copy(empty_config_path, raw_value)
+    assert loaded.REDIS_SSL_ENABLED is expected
+
+
+@pytest.mark.parametrize("raw_value", ["maybe", "enabled", "None", "1.0", "tru e"])
+def test_redis_ssl_enabled_rejects_invalid_value(empty_config_path, raw_value):
+    """An unrecognised value fails at startup rather than silently enabling or disabling TLS."""
+    with pytest.raises(ValueError, match="Invalid truth value"):
+        _load_settings_copy(empty_config_path, raw_value)
+
+
+@pytest.mark.parametrize(
+    "json_value, expected",
+    [(True, True), (False, False), ("true", True), ("false", False), (1, True), (0, False)],
+)
+def test_redis_ssl_enabled_from_json_config(tmp_path, json_value, expected):
+    """Values from the JSON config (stringified by load_env_from_json) follow the same boolean parsing."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"REDIS_SSL_ENABLED": json_value}))
+    loaded = _load_settings_copy(config_path, None)
+    assert loaded.REDIS_SSL_ENABLED is expected
+
+
+def test_redis_ssl_enabled_rejects_json_null(tmp_path):
+    """A JSON null becomes the string "None" and must fail loudly instead of being read as a boolean."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"REDIS_SSL_ENABLED": None}))
+    with pytest.raises(ValueError, match="Invalid truth value"):
+        _load_settings_copy(config_path, None)
+
+
+def test_redis_user_surrounding_whitespace_is_ignored(empty_config_path):
+    """A whitespace-padded or whitespace-only REDIS_USER must not be sent as an ACL username."""
+    assert _load_settings_copy(empty_config_path, None, REDIS_USER="  svc-user ").REDIS_USER == "svc-user"
+    assert _load_settings_copy(empty_config_path, None, REDIS_USER="   ").REDIS_USER == ""
