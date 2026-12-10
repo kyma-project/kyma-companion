@@ -1,23 +1,47 @@
 #!/usr/bin/env bash
 
 ##############################################################################
-# Workflow supply-chain guard. Fails when a GitHub workflow, composite action
-# or CI script
-#   - pipes a download into a shell/interpreter (curl|wget ... | bash/sh/python...,
-#     bash <(curl ...), sh -c "$(curl ...)"),
-#   - runs the install.python-poetry.org installer,
+# Workflow supply-chain lint. THIS IS A HEURISTIC LINT, NOT A SECURITY BOUNDARY.
+# It catches the common shapes of unverified remote execution so they do not
+# creep back in by accident; it does not and cannot prove a workflow safe, and a
+# determined author can evade it. Do not rely on it as a control. The real
+# protection is review plus the digest-verified helpers it points to.
+#
+# What it flags in GitHub workflows, composite actions and CI scripts:
+#   - a download piped into a shell/interpreter (curl|wget ... | bash/sh/python/
+#     pwsh/..., also through sudo/env/xargs wrappers, quoted or parenthesised
+#     interpreters, and across physical lines ending in | && || or a backslash),
+#   - executing a download via bash <(curl ...), source <(...), ". <(...)" or
+#     sh -c "$(curl ...)",
+#   - the install.python-poetry.org installer,
 #   - fetches from moving branches (raw.githubusercontent.com/<owner>/<repo>/main/...),
-#   - uses stable.txt / "latest" selectors for downloads.
+#   - stable.txt / "latest" selectors for downloads.
 # Use .github/scripts/download-verified.sh (digest-pinned) or a pinned composite
 # action instead (see .github/actions/setup-k3d, setup-kubectl, install-poetry).
 #
-# A line that is intentionally exempt (data only, never executed) can carry a
-# trailing "# ci-guard-allow: <reason>" comment.
+# KNOWN NOT DETECTED (non-exhaustive):
+#   - download to a file, then run it (curl -o x.sh ...; bash x.sh),
+#   - pip/pipx install from VCS URLs, direct URLs or without --require-hashes,
+#   - other ecosystems and package managers: npx / npm i -g, go install ...@latest,
+#     cargo install, gem, apt/brew repositories, docker images by tag, helm charts,
+#   - obfuscated or indirect forms (variables holding the URL or the interpreter,
+#     base64, heredocs, scripts generated at run time, actions fetching code).
+#
+# Exemption: a line that is intentionally exempt can carry a TRAILING shell
+# comment "# ci-guard-allow: <non-empty reason>". The marker only counts when
+# the "#" starts a comment (outside quotes, preceded by whitespace) and the
+# comment starts with the marker; it exempts findings only if EVERY physical
+# line of the joined command carries it, so a marker on one continuation line
+# can never exempt the other lines. Every exempted finding is printed as an
+# "ALLOWED" line so it stays visible in the CI log.
 #
 # Usage:
 #   check-workflow-downloads.sh              scan .github/workflows, actions, scripts
 #   check-workflow-downloads.sh <file>...    scan the given files
 #   check-workflow-downloads.sh --self-test  prove the rules flag bad and pass good patterns
+#
+# Portability: the awk program sticks to POSIX awk (no gawk extensions, no
+# regex intervals, no \x escapes) so it runs on BSD awk (macOS), mawk and gawk.
 ##############################################################################
 
 set -o nounset
@@ -28,18 +52,51 @@ set -o pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 github_dir="$(cd -- "${script_dir}/.." && pwd)"
 
-# Prints "<file>:<line>: [<rule>] <text>" for each violation; exit status 0 always.
+# Prints, for each finding, either
+#   "<file>:<line>: [<rule>] <text>"           a violation, or
+#   "ALLOWED <file>:<line>: [<rule>] <text>  (reason: <reason>)"   an exempted finding.
+# Exit status is 0 always.
 scan_file() {
   awk -v file="$1" '
+    BEGIN {
+      sq = "\047"
+      ws = "[[:space:]]"
+      # Flag (optionally followed by one argument), or VAR=value, after sudo/env/xargs/...
+      argre = ws "+-[^[:space:]]+(" ws "+[^-[:space:]|;&()][^[:space:]|;&()]*)?"
+      asg = "[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*"
+      wrapper = "(([^[:space:]|\"" sq "]*/)?(sudo|env|xargs|exec|command|nohup|time|nice)(" argre "|" ws "+" asg ")*" ws "+|" asg ws "+)"
+      interp = "(bash|sh|zsh|dash|ksh|csh|tcsh|fish|python[0-9.]*|pypy[0-9.]*|perl|ruby|node|deno|bun|php|pwsh|powershell)"
+      pipe_re = "(curl|wget).*(^|[^|])\\|" ws "*" wrapper "*[({]?" ws "*[\"" sq "]?([^[:space:]|\"" sq "]*/)?" interp "([\"" sq ")};&]|" ws "|$)"
+      getter = ws "*((sudo|env)" ws "+)?([^[:space:]]*/)?(curl|wget)"
+      subst_re = "(^|[^A-Za-z0-9_])(eval|bash|sh|zsh|dash|ksh|source|python[0-9.]*|perl|ruby|node|pwsh|powershell)[^;|]*(\\$[(]|<[(]|`)" getter
+      dot_re = "(^|[[:space:];&|(])[.]" ws "+[^;|]*<[(]" getter
+      latest_re = "https?://[^[:space:]\"" sq "]*/latest([/?\"" sq "]|" ws "|$)"
+    }
+    # Split a physical line into code and a trailing shell comment. A "#" starts a
+    # comment only outside quotes and when preceded by whitespace (or at line start),
+    # so "#" inside URLs and quoted strings is never treated as a comment.
+    function split_comment(line,    i, n, c, in_s, in_d, prev) {
+      in_s = 0; in_d = 0; prev = " "; n = length(line)
+      code = line; cmt = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1)
+        if (c == "\\" && !in_s) { i++; prev = "x"; continue }
+        if (c == sq && !in_d) in_s = !in_s
+        else if (c == "\"" && !in_s) in_d = !in_d
+        else if (c == "#" && !in_s && !in_d && prev ~ /[[:space:]]/) {
+          code = substr(line, 1, i - 1); cmt = substr(line, i)
+          return
+        }
+        prev = c
+      }
+    }
     function check(text, lineno,    t) {
-      if (text ~ /ci-guard-allow:/) return
       t = text
-      if (t ~ /^[[:space:]]*#/) return
       # Rule: pipe a download into a shell or interpreter.
-      if (t ~ /(curl|wget)[^#]*\|[[:space:]]*(sudo[[:space:]]+)?(env[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*([^[:space:]|]*\/)?(bash|sh|zsh|dash|ksh|python[0-9.]*|perl|ruby|node)([[:space:]]|;|$)/)
+      if (t ~ pipe_re)
         report("pipe-to-interpreter", lineno, t)
       # Rule: execute the output of a download via process/command substitution.
-      if (t ~ /(eval|bash|sh|zsh|source|python[0-9.]*)[^;|#]*(\$\(|<\(|`)[[:space:]]*(curl|wget)/)
+      if (t ~ subst_re || t ~ dot_re)
         report("exec-of-download-substitution", lineno, t)
       # Rule: the remote Poetry installer script.
       if (t ~ /install\.python-poetry\.org/)
@@ -50,19 +107,40 @@ scan_file() {
         report("moving-branch-download", lineno, t)
       # Rule: stable.txt / latest selectors.
       if (t ~ /stable(-[0-9.]+)?\.txt/ || t ~ /\/releases\/latest/ || t ~ /\/latest\/download/ || \
-          (t ~ /(curl|wget)/ && t ~ /https?:\/\/[^[:space:]"\x27]*\/latest([\/?"\x27[:space:]]|$)/))
+          (t ~ /(curl|wget)/ && t ~ latest_re))
         report("mutable-latest-selector", lineno, t)
     }
     function report(rule, lineno, text) {
       gsub(/^[[:space:]]+/, "", text)
-      printf "%s:%d: [%s] %s\n", file, lineno, rule, text
+      gsub(/[[:space:]]+$/, "", text)
+      if (allowed_all)
+        printf "ALLOWED %s:%d: [%s] %s  (reason: %s)\n", file, lineno, rule, text, reasons
+      else
+        printf "%s:%d: [%s] %s\n", file, lineno, rule, text
     }
     {
-      # Join backslash-continued lines so "curl ... \ <newline> | bash" is seen as one command.
-      if (buf == "") start = NR
-      line = $0
-      if (line ~ /\\[[:space:]]*$/) { sub(/\\[[:space:]]*$/, " ", line); buf = buf line; next }
-      buf = buf line
+      split_comment($0)
+      trimmed = code
+      sub(/[[:space:]]+$/, "", trimmed)
+      # Blank and comment-only lines neither start nor end a joined command.
+      if (trimmed ~ /^[[:space:]]*$/) next
+      if (buf == "") { start = NR; allowed_all = 1; reasons = "" }
+      if (cmt ~ /^#[[:space:]]*ci-guard-allow:[[:space:]]*[^[:space:]]/) {
+        r = cmt
+        sub(/^#[[:space:]]*ci-guard-allow:[[:space:]]*/, "", r)
+        reasons = (reasons == "" ? r : reasons "; " r)
+      } else {
+        allowed_all = 0
+      }
+      # Join continued commands: a line ending in a backslash, |, && or || continues on the
+      # next one, so "curl ... |" followed by "bash" is seen as one pipeline. A YAML block
+      # scalar header ("run: |") is not a continuation.
+      yaml_header = (trimmed ~ /:[[:space:]]*[|>][-+0-9]*$/ || trimmed ~ /^[[:space:]]*-[[:space:]]+[|>][-+0-9]*$/)
+      cont = 0
+      if (trimmed ~ /\\$/) { sub(/\\$/, "", trimmed); cont = 1 }
+      else if (!yaml_header && trimmed ~ /(\|\||&&|\|)$/) cont = 1
+      buf = buf trimmed " "
+      if (cont) next
       check(buf, start)
       buf = ""
     }
@@ -70,13 +148,16 @@ scan_file() {
   ' "$1"
 }
 
+# Prints violations and exempted ("ALLOWED") findings; returns 1 if there is any violation.
 scan_files() {
   local found=0 out f
   for f in "$@"; do
     out="$(scan_file "$f")"
     if [[ -n "$out" ]]; then
       printf '%s\n' "$out"
-      found=1
+      if grep -qv '^ALLOWED ' <<<"$out"; then
+        found=1
+      fi
     fi
   done
   return "$found"
@@ -92,26 +173,42 @@ default_targets() {
 # The fixtures below are literal text on purpose: nothing in them may expand.
 # shellcheck disable=SC2016
 self_test() {
-  local dir failures=0
+  local dir failures=0 cases=0
   dir="$(mktemp -d)"
 
-  # expect_flagged <name> <rule> <content>
+  violations_of() { scan_file "$1" | grep -v '^ALLOWED ' || true; }
+  allowed_of() { scan_file "$1" | grep '^ALLOWED ' || true; }
+
+  # expect_flagged <name> <rule> <content>: a violation of <rule> must be reported.
   expect_flagged() {
+    cases=$((cases + 1))
     printf '%s\n' "$3" >"${dir}/$1"
-    if grep -q "\[$2\]" <<<"$(scan_file "${dir}/$1")"; then
+    if grep -q "\[$2\]" <<<"$(violations_of "${dir}/$1")"; then
       echo "  ok   flagged  [$2] $1"
     else
       echo "  FAIL not flagged [$2] $1"
       failures=$((failures + 1))
     fi
   }
-  # expect_clean <name> <content>
+  # expect_clean <name> <content>: no violation and nothing exempted.
   expect_clean() {
+    cases=$((cases + 1))
     printf '%s\n' "$2" >"${dir}/$1"
     if [[ -z "$(scan_file "${dir}/$1")" ]]; then
       echo "  ok   clean    $1"
     else
       echo "  FAIL wrongly flagged $1: $(scan_file "${dir}/$1")"
+      failures=$((failures + 1))
+    fi
+  }
+  # expect_allowed <name> <rule> <content>: no violation, and the exemption is printed.
+  expect_allowed() {
+    cases=$((cases + 1))
+    printf '%s\n' "$3" >"${dir}/$1"
+    if [[ -z "$(violations_of "${dir}/$1")" ]] && grep -q "^ALLOWED .*\[$2\]" <<<"$(allowed_of "${dir}/$1")"; then
+      echo "  ok   allowed  [$2] $1"
+    else
+      echo "  FAIL not (only) allowed [$2] $1: $(scan_file "${dir}/$1")"
       failures=$((failures + 1))
     fi
   }
@@ -133,8 +230,6 @@ self_test() {
     '        bash <(curl -s https://example.com/i.sh)'
   expect_flagged command-substitution exec-of-download-substitution \
     '        sh -c "$(curl -fsSL https://example.com/i.sh)"'
-  expect_flagged continuation-line pipe-to-interpreter \
-    $'        curl -sSL https://example.com/i.sh \\\n          | bash'
   expect_flagged kubectl-stable mutable-latest-selector \
     '        curl -LO "https://storage.googleapis.com/kubernetes-release/release/$(curl -s https://storage.googleapis.com/kubernetes-release/release/stable.txt)/bin/linux/amd64/kubectl"'
   expect_flagged dl-k8s-stable mutable-latest-selector \
@@ -143,10 +238,77 @@ self_test() {
     '        curl -L https://github.com/org/tool/releases/latest/download/tool -o tool'
   expect_flagged url-latest mutable-latest-selector \
     '        curl -L https://example.com/tool/latest -o tool'
+  expect_flagged url-latest-quoted mutable-latest-selector \
+    "        curl -L 'https://example.com/tool/latest' -o tool"
   expect_flagged raw-main-branch moving-branch-download \
     '        curl -sSL https://raw.githubusercontent.com/org/repo/main/script.sh -o script.sh'
   expect_flagged raw-refs-heads-main moving-branch-download \
     '        kubectl apply -f https://raw.githubusercontent.com/org/repo/refs/heads/main/crd.yaml'
+
+  echo "Bad patterns: multi-line commands (must be flagged):"
+  expect_flagged continuation-backslash pipe-to-interpreter \
+    $'        curl -sSL https://example.com/i.sh \\\n          | bash'
+  expect_flagged continuation-trailing-pipe pipe-to-interpreter \
+    $'        curl -sSL https://example.com/i.sh |\n          bash'
+  expect_flagged continuation-pipe-backslash pipe-to-interpreter \
+    $'        curl -sSL https://example.com/i.sh | \\\n          sudo -E bash -s'
+  expect_flagged continuation-and-and pipe-to-interpreter \
+    $'        cd /tmp &&\n        curl -sSL https://example.com/i.sh |\n        sh'
+  expect_flagged continuation-with-comment-line pipe-to-interpreter \
+    $'        curl -sSL https://example.com/i.sh |\n        # run it\n        bash'
+
+  echo "Bad patterns: interpreter variants (must be flagged):"
+  expect_flagged sudo-E pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | sudo -E bash'
+  expect_flagged sudo-H pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | sudo -H bash -s'
+  expect_flagged sudo-u-root pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | sudo -u root bash'
+  expect_flagged sudo-flags-env pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | sudo -E -H env -i FOO=1 /bin/bash'
+  expect_flagged env-path pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | /usr/bin/env bash'
+  expect_flagged env-flags pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | env -i bash'
+  expect_flagged quoted-interpreter pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | "bash"'
+  expect_flagged single-quoted-interpreter pipe-to-interpreter "        curl -fsSL https://example.com/i.sh | 'sh' -s"
+  expect_flagged xargs-bash pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | xargs bash'
+  expect_flagged xargs-flags-bash pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | xargs -0 -I{} bash -c {}'
+  expect_flagged subshell-bash pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | (bash)'
+  expect_flagged brace-group-bash pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | { bash; }'
+  expect_flagged pwsh pipe-to-interpreter '        curl -fsSL https://example.com/i.ps1 | pwsh -Command -'
+  expect_flagged perl pipe-to-interpreter '        wget -qO- https://example.com/i.pl | perl'
+  expect_flagged tee-then-bash pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | tee /tmp/i.sh | bash'
+  expect_flagged dot-process-substitution exec-of-download-substitution '        . <(curl -fsSL https://example.com/i.sh)'
+  expect_flagged source-process-substitution exec-of-download-substitution '        source <(curl -fsSL https://example.com/i.sh)'
+  expect_flagged sudo-bash-process-substitution exec-of-download-substitution '        sudo bash <(wget -qO- https://example.com/i.sh)'
+  expect_flagged eval-command-substitution exec-of-download-substitution '        eval "$(curl -fsSL https://example.com/i.sh)"'
+  expect_flagged backtick-substitution exec-of-download-substitution '        sh -c "`curl -fsSL https://example.com/i.sh`"'
+  expect_flagged trailing-comment-does-not-hide pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | bash # looks fine'
+
+  echo "Bad patterns: ci-guard-allow misuse (must be flagged):"
+  expect_flagged allow-in-url pipe-to-interpreter \
+    '        curl "https://x.io/ci-guard-allow:/i.sh" | bash'
+  expect_flagged allow-in-url-hash pipe-to-interpreter \
+    '        curl https://x.io/a#ci-guard-allow:reason | bash'
+  expect_flagged allow-in-quoted-string pipe-to-interpreter \
+    '        curl https://x.io/i.sh | bash -c "echo # ci-guard-allow: reason"'
+  expect_flagged allow-empty-reason pipe-to-interpreter \
+    '        curl https://x.io/i.sh | bash # ci-guard-allow:'
+  expect_flagged allow-blank-reason pipe-to-interpreter \
+    '        curl https://x.io/i.sh | bash # ci-guard-allow:   '
+  expect_flagged allow-not-a-comment pipe-to-interpreter \
+    '        curl https://x.io/i.sh | bash ci-guard-allow: reason'
+  expect_flagged allow-only-on-last-line pipe-to-interpreter \
+    $'        curl -sSL https://x.io/i.sh |\n          bash # ci-guard-allow: reason'
+  expect_flagged allow-only-on-first-line pipe-to-interpreter \
+    $'        curl -sSL https://x.io/i.sh | # ci-guard-allow: reason\n          bash'
+  expect_flagged allow-on-other-line-only moving-branch-download \
+    $'        echo start # ci-guard-allow: harmless\n        curl -sSL https://raw.githubusercontent.com/org/repo/main/x.sh -o x.sh'
+
+  echo "Allowed patterns (exempted and printed, not violations):"
+  expect_allowed explicit-allow moving-branch-download \
+    '        kubectl apply -f https://raw.githubusercontent.com/org/repo/refs/heads/main/crd.yaml # ci-guard-allow: data-only manifest'
+  expect_allowed explicit-allow-no-space-after-hash pipe-to-interpreter \
+    '        curl -fsSL https://example.com/i.sh | bash #ci-guard-allow: reviewed one-off'
+  expect_allowed explicit-allow-after-yaml-block-header pipe-to-interpreter \
+    $'        run: |\n          curl -fsSL https://example.com/i.sh | bash # ci-guard-allow: reviewed one-off'
+  expect_allowed explicit-allow-all-lines pipe-to-interpreter \
+    $'        curl -sSL https://x.io/i.sh | # ci-guard-allow: reason one\n          bash # ci-guard-allow: reason two'
 
   echo "Good patterns (must not be flagged):"
   expect_clean composite-actions \
@@ -161,21 +323,37 @@ self_test() {
     '        curl -sS https://api.example.com/x | jq .'
   expect_clean curl-into-shasum \
     '        curl -sSL https://example.com/f.tgz | shasum -a 256'
+  expect_clean curl-into-sha256sum-multiline \
+    $'        curl -sSL https://example.com/f.tgz |\n          sha256sum -c checksums.txt'
+  expect_clean curl-into-shfmt \
+    '        curl -sSL https://example.com/f.sh | shfmt -d'
+  expect_clean curl-or-fallback \
+    '        curl -fsS https://example.com/f || echo "download failed"; sh -n script.sh'
   expect_clean raw-at-commit-sha \
     '        curl -sSL https://raw.githubusercontent.com/org/repo/0123456789abcdef0123456789abcdef01234567/script.sh -o script.sh'
+  expect_clean crd-at-commit-sha \
+    '        kubectl apply -f https://raw.githubusercontent.com/org/repo/0123456789abcdef0123456789abcdef01234567/config/crd/bases/x.yaml'
+  expect_clean raw-at-tag \
+    '        curl -sSL https://raw.githubusercontent.com/org/repo/v1.2.3/script.sh -o script.sh'
+  expect_clean archive-at-tag \
+    '        curl -sSL https://github.com/org/repo/archive/refs/tags/v1.2.3.tar.gz -o repo.tgz'
+  expect_clean release-at-tag \
+    '        curl -sSL https://github.com/org/repo/releases/download/v1.2.3/tool -o tool'
   expect_clean comment-only \
     '        # historically: curl -sSL https://install.python-poetry.org | python3 -'
-  expect_clean explicit-allow \
-    '        kubectl apply -f https://raw.githubusercontent.com/org/repo/refs/heads/main/crd.yaml # ci-guard-allow: data-only manifest'
+  expect_clean trailing-comment-with-pattern \
+    '        echo hello # was: curl -sSL https://example.com/i.sh | bash'
   expect_clean pip-install-hashes \
     '        python -m pip install --require-hashes -r .github/ci-tools/poetry-requirements.txt'
+  expect_clean yaml-block-header-then-safe-lines \
+    $'        run: |\n          echo start\n          curl -sS https://api.example.com/x -o x.json'
 
   rm -rf -- "$dir"
   if ((failures > 0)); then
-    echo "Self-test FAILED (${failures} case(s))."
+    echo "Self-test FAILED (${failures} of ${cases} case(s))."
     return 1
   fi
-  echo "Self-test passed."
+  echo "Self-test passed (${cases} cases)."
 }
 
 main() {

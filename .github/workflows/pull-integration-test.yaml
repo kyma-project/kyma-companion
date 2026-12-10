@@ -39,7 +39,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Poetry
-        uses: ./.github/actions/install-poetry
+        uses: kyma-project/kyma-companion/.github/actions/install-poetry@main
 
       - name: Install dependencies
         run: poetry install --with dev

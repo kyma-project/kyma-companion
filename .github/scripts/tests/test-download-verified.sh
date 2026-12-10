@@ -7,6 +7,8 @@
 # the job fails BEFORE the payload could be executed, and that nothing is left
 # at the destination path.
 #
+# See also test-installers.sh (install-ci-tool.sh / install-poetry.sh).
+#
 # Usage: .github/scripts/tests/test-download-verified.sh
 ##############################################################################
 
@@ -69,6 +71,18 @@ assert_absent "mismatch: nothing left at destination" "${work}/out-mismatch/tool
 assert_absent "mismatch: payload was not executed" "$marker"
 "$dl" --url "$url" --sha256 "$wrong_digest" --output "${work}/out-msg/tool" >"${work}/msg.log" 2>&1 || true
 check "mismatch message names both digests" 0 grep -q "expected ${wrong_digest}, got ${good_digest}" "${work}/msg.log"
+
+# Near-miss digests: a single changed hex character (last, first, middle) must still be a mismatch,
+# so a prefix or partial comparison is caught.
+for pos in 63 0 31; do
+  c="${good_digest:pos:1}"
+  if [[ "$c" == "0" ]]; then c="1"; else c="0"; fi
+  near_miss="${good_digest:0:pos}${c}${good_digest:pos+1}"
+  rm -f "$marker"
+  check "near-miss digest (char ${pos} changed) fails" 4 bash -c '"$1" --url "$2" --sha256 "$3" --output "$4" && "$4"' _ "$dl" "$url" "$near_miss" "${work}/out-near-${pos}/tool"
+  assert_absent "near-miss (char ${pos}): nothing left at destination" "${work}/out-near-${pos}/tool"
+  assert_absent "near-miss (char ${pos}): payload was not executed" "$marker"
+done
 
 check "missing digest fails (empty)" 2 bash -c '"$1" --url "$2" --sha256 "" --output "$3" && "$3"' _ "$dl" "$url" "${work}/out-empty/tool"
 assert_absent "missing digest: nothing left at destination" "${work}/out-empty/tool"

@@ -47,10 +47,13 @@ if [[ "$platform_check" == true ]]; then
     || die "only linux/amd64 runners are supported, got $(uname -s)/$(uname -m)"
 fi
 
-# Read KEY=value from the pins file without sourcing it.
+# Read KEY=value from the pins file without sourcing it. The key must appear
+# exactly once: a duplicate later in the file must not silently override a pin.
 pin() {
-  local key="$1" value
-  value="$(sed -n "s/^${key}=//p" "$pins" | tail -n 1)"
+  local key="$1" value count
+  count="$(grep -c "^${key}=" "$pins" || true)"
+  [[ "$count" == "1" ]] || die "${key} must be set exactly once in ${pins} (found ${count})"
+  value="$(sed -n "s/^${key}=//p" "$pins")"
   [[ -n "$value" ]] || die "${key} is not set in ${pins}"
   printf '%s' "$value"
 }

@@ -37,8 +37,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Proves the guard flags curl|bash-style installers, moving branches and latest selectors,
-      # and does not flag the digest-verified pattern.
+      # Proves the guard (a heuristic lint, not a security boundary) flags curl|bash-style
+      # installers, moving branches and latest selectors, and does not flag the digest-verified pattern.
       - name: Self-test the guard
         run: .github/scripts/check-workflow-downloads.sh --self-test
 
@@ -48,3 +48,8 @@ jobs:
       # Digest mismatch, missing digest and download failure must fail before the payload runs.
       - name: Test digest verification helpers
         run: .github/scripts/tests/test-download-verified.sh
+
+      # Real install-ci-tool.sh / install-poetry.sh against pins and requirements copies with a
+      # changed digest/hash, duplicated pin keys and an inexact Poetry version, all offline.
+      - name: Test installer scripts
+        run: .github/scripts/tests/test-installers.sh
