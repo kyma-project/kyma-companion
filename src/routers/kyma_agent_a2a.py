@@ -42,7 +42,7 @@ from services.encryption_cache import EncryptionCache
 from services.k8s import K8sClient
 from services.redis import Redis
 from services.usage import RequestMetricsCallback, UsageTrackerCallback
-from utils.exceptions import K8sClientError
+from utils.exceptions import K8sClientError, public_error_message
 from utils.logging import get_logger
 from utils.utils import create_session_id
 
@@ -165,15 +165,15 @@ class KymaAgentExecutor(AgentExecutor):
             await event_queue.enqueue_event(response_message)
 
         except HTTPException as exc:
-            logger.error(f"HTTP error in A2A Kyma executor: {exc.detail}")
-            raise InternalError(message=str(exc.detail)) from exc
+            logger.error("HTTP error in A2A Kyma executor with status %s", exc.status_code)
+            raise InternalError(message=public_error_message(exc)) from exc
         except K8sClientError as exc:
-            logger.error(f"K8s error in A2A Kyma executor: {exc.message}")
-            raise InternalError(message=exc.message) from exc
-        except InternalError:
-            raise
+            logger.error("K8s error in A2A Kyma executor with status %s", exc.status_code)
+            raise InternalError(message=exc.public_message) from exc
+        except InternalError as exc:
+            raise InternalError(message="Unexpected error during agent execution") from exc
         except Exception as exc:
-            logger.exception("Unexpected error in A2A Kyma executor")
+            logger.error("A2A agent execution failed (%s)", type(exc).__name__)
             raise InternalError(message="Unexpected error during agent execution") from exc
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:

@@ -35,6 +35,7 @@ from agents.kyma.prompts import REACT_AGENT_INSTRUCTIONS, REACT_AGENT_PROMPT
 from agents.kyma.tools.query import DEPRECATED_API_VERSIONS
 from agents.kyma.tools.search import SearchKymaDocTool
 from services.k8s import IK8sClient
+from utils.exceptions import public_error_message
 from utils.logging import get_logger
 from utils.models.factory import IModel
 from utils.settings import (
@@ -117,8 +118,8 @@ async def _tool_summarizer(
         )
     except TotalChunksLimitExceededError:
         return CHUNK_LIMIT_EXCEEDED_RESPONSE
-    except Exception:
-        logger.exception("Tool response summarization failed; returning original text")
+    except Exception as e:
+        logger.error("Tool response summarization failed (%s); returning original text", type(e).__name__)
         return text
 
 
@@ -185,7 +186,7 @@ def _make_bound_tools(
             )
         except Exception as e:
             return (
-                f"Tool error ({e}). "
+                f"Tool error: {public_error_message(e)} "
                 "The API version or URI may be wrong — use fetch_kyma_resource_version "
                 "to look up the correct API version for the resource kind and retry."
             )
@@ -203,7 +204,7 @@ def _make_bound_tools(
                 return f"{version}\nWARNING: {warning}"
             return version
         except Exception as e:
-            return f"Tool error: could not fetch resource version for {resource_kind!r}: {e}"
+            return f"Tool error: could not fetch resource version. {public_error_message(e)}"
 
     @tool(args_schema=K8sOverviewArgs)
     async def k8s_overview_tool(namespace: str, resource_kind: str) -> str:
@@ -224,7 +225,7 @@ def _make_bound_tools(
                 [result], result, invoke_ctx.get("query", ""), summarizer, invoke_ctx.get("config")
             )
         except Exception as e:
-            return f"Tool error fetching K8s overview for namespace={namespace!r}, resource_kind={resource_kind!r}: {e}"
+            return f"Tool error fetching K8s overview. {public_error_message(e)}"
 
     @tool(args_schema=FetchPodLogsArgs)
     async def fetch_pod_logs_tool(name: str, namespace: str, container_name: str) -> str:
@@ -239,9 +240,7 @@ def _make_bound_tools(
                 [dumped], text, invoke_ctx.get("query", ""), summarizer, invoke_ctx.get("config")
             )
         except Exception as e:
-            return (
-                f"Tool error fetching logs for pod={name!r}, namespace={namespace!r}, container={container_name!r}: {e}"
-            )
+            return f"Tool error fetching pod logs. {public_error_message(e)}"
 
     return [fetch_kyma_resource_version, kyma_query_tool, k8s_overview_tool, fetch_pod_logs_tool]
 
@@ -333,8 +332,8 @@ class KymaReActAgent:
 
         try:
             summary = await self._conversation_summarizer.summarize(older, config)
-        except Exception:
-            logger.exception("Failed to summarize chat history; falling back to raw history")
+        except Exception as e:
+            logger.error("Chat history summarization failed (%s); falling back to raw history", type(e).__name__)
             return chat_history
 
         logger.info(

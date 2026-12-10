@@ -1,5 +1,6 @@
 import logging
 from http import HTTPStatus
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -17,6 +18,7 @@ def mock_request():
     request.url.path = "/api/test"
     request.client = Mock()
     request.client.host = "127.0.0.1"
+    request.scope = {}
     return request
 
 
@@ -152,6 +154,7 @@ class TestLoggingMiddleware:
         mock_request.method = expected_method
         mock_request.url.path = expected_path
         mock_request.client.host = expected_client
+        mock_request.scope = {"route": SimpleNamespace(path=expected_path)}
 
         with patch("main.access_logger") as mock_logger:
             _ = await logging_middleware(mock_request, mock_call_next)
@@ -205,12 +208,13 @@ class TestLoggingMiddleware:
         """Test that log message has correct format."""
         # Given
         expected_method = "DELETE"
-        expected_path = "/api/resource/123"
+        expected_path = "/api/resource/{resource_id}"
         expected_client = "10.0.0.5"
 
         mock_request.method = expected_method
-        mock_request.url.path = expected_path
+        mock_request.url.path = "/api/resource/123"
         mock_request.client.host = expected_client
+        mock_request.scope = {"route": SimpleNamespace(path=expected_path)}
 
         with patch("main.access_logger") as mock_logger:
             _ = await logging_middleware(mock_request, mock_call_next)

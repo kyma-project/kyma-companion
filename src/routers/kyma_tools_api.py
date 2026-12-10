@@ -56,24 +56,23 @@ async def query_kyma_resource(
     """
     Query Kyma resources using the Kubernetes API.
     """
-    logger.info(f"Kyma query request: uri={request.uri}")
+    logger.info("Kyma query request")
 
     try:
         result = await kyma_query_tool.ainvoke({"uri": request.uri, "k8s_client": k8s_client})
-        logger.info(f"Kyma query completed successfully for uri={request.uri}")
+        logger.info("Kyma query completed successfully")
         return KymaQueryResponse(data=result)
     except K8sClientError as e:
-        logger.error(f"Error during Kyma query: {e.message}")
+        logger.error("Kyma query failed with status %s", e.status_code)
         raise HTTPException(
             status_code=e.status_code,
             detail={
                 "error": "Kyma query failed:",
-                "message": e.message,
-                "uri": e.uri,
+                "message": e.public_message,
             },
         ) from e
     except Exception as e:
-        logger.exception("Unexpected error during Kyma query.")
+        logger.error("Kyma query failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Kyma query failed.",
@@ -88,7 +87,7 @@ async def get_resource_version(
     """
     Fetch the API version for a Kyma resource kind.
     """
-    logger.info(f"Resource version request: kind={request.resource_kind}")
+    logger.info("Resource version request")
 
     try:
         result = fetch_kyma_resource_version.invoke(
@@ -102,20 +101,20 @@ async def get_resource_version(
         parts = result.split("\nWARNING: ", maxsplit=1)
         api_version = parts[0]
         deprecation_warning = parts[1] if len(parts) > 1 else None
-        logger.info(f"Resource version lookup successful: kind={request.resource_kind}, version={api_version}")
+        logger.info("Resource version lookup successful")
         return KymaResourceVersionResponse(
             resource_kind=request.resource_kind,
             api_version=api_version,
             deprecation_warning=deprecation_warning,
         )
     except K8sClientError as e:
-        logger.error(f"Error fetching resource version: {e.message}")
+        logger.error("Resource version lookup failed with status %s", e.status_code)
         raise HTTPException(
             status_code=e.status_code,
-            detail=f"Failed to fetch resource version: {e.message}",
+            detail=e.public_message,
         ) from e
     except Exception as e:
-        logger.exception("Unexpected error fetching resource version.")
+        logger.error("Resource version lookup failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to fetch resource version.",
@@ -130,7 +129,7 @@ async def search_kyma_documentation(
     """
     Search Kyma documentation using semantic search.
     """
-    logger.info(f"Search request: query={request.query}")
+    logger.info("Documentation search request")
 
     try:
         results = await search_tool.arun_list(query=request.query, top_k=request.top_k)
@@ -140,7 +139,7 @@ async def search_kyma_documentation(
             query=request.query,
         )
     except Exception as e:
-        logger.exception("Error during documentation search.")
+        logger.error("Documentation search failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Documentation search failed.",

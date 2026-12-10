@@ -29,7 +29,7 @@ from services.k8s_models import (
     PodLogsResult,
 )
 from utils import logging
-from utils.exceptions import K8sClientError, NoLogsAvailableError, parse_k8s_error_response
+from utils.exceptions import K8sClientError, NoLogsAvailableError, parse_k8s_error_response, public_error_message
 from utils.settings import (
     ALLOWED_K8S_DOMAINS,
     K8S_API_PAGINATION_LIMIT,
@@ -428,9 +428,9 @@ class K8sClient:
     async def execute_get_api_request(self, uri: str) -> dict | list[dict]:
         """Execute a GET request to the Kubernetes API"""
         base_url = f"{self.get_api_server()}/{uri.lstrip('/')}"
-        logger.debug(f"Executing GET request to {base_url}")
+        logger.debug("Executing Kubernetes GET request")
         result = await self._paginated_api_request(base_url)
-        logger.debug(f"Completed Executing GET request to {base_url}")
+        logger.debug("Completed Kubernetes GET request")
 
         # Validate result type
         if not isinstance(result, (list, dict)):
@@ -505,7 +505,7 @@ class K8sClient:
             # Return the API version
             return str(resource.group_version)
         except Exception as e:
-            logger.exception(f"Failed to get resource version for kind '{kind}'")
+            logger.error("Resource version lookup failed")
             raise ValueError(f"Failed to get resource version for kind '{kind}'") from e
 
     def describe_resource(
@@ -682,9 +682,7 @@ class K8sClient:
         """Extract a user-friendly error reason from an exception."""
         if error is None:
             return "Unknown error"
-        if isinstance(error, K8sClientError):
-            return error.message
-        return str(error)
+        return public_error_message(error)
 
     async def _gather_pod_diagnostic_context_structured(
         self, name: str, namespace: str, container_name: str, tail_limit: int
@@ -954,8 +952,11 @@ class K8sClient:
                 # Calculate exponential backoff: 1s, 2s, 4s
                 wait_time = min(2 ** (attempt - 1), 8)
                 logger.warning(
-                    f"Retrying fetch_pod_logs for pod {name} due to {type(e).__name__}: {e}. "
-                    f"Attempt {attempt}/{max_attempts}. Waiting {wait_time}s..."
+                    "Retrying pod logs request (%s), attempt %s/%s, waiting %ss",
+                    type(e).__name__,
+                    attempt,
+                    max_attempts,
+                    wait_time,
                 )
 
                 # Wait before retry

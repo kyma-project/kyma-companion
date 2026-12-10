@@ -41,15 +41,15 @@ async def cluster_region(
     The response is sourced from the Runtime CR in KCP and cached in Redis
     for 3 days.
     """
-    logger.info(f"Cluster region request: shoot_id={shoot_id}")
+    logger.info("Cluster region request")
     try:
         result = await get_cluster_region(shoot_id)
-        logger.info(f"Cluster region lookup successful: shoot_id={shoot_id}")
+        logger.info("Cluster region lookup successful")
         return result
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(f"Unexpected error for shoot_id={shoot_id}")
+        logger.error("Cluster region request failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve cluster region.",

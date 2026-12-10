@@ -48,6 +48,17 @@ def collaborators():
 class TestRAGSystemMode:
     """RAGSystem selects its retrieval pipeline from the configured mode."""
 
+    @pytest.mark.asyncio
+    async def test_query_not_recorded_in_rag_logs(self, mock_models, collaborators, caplog):
+        import logging
+
+        query = "synthetic-password=private-secret"
+        rag_system = RAGSystem(mock_models)
+        rag_system.mode = RetrievalMode.VECTOR
+        with caplog.at_level(logging.INFO):
+            assert await rag_system.aretrieve(Query(text=query)) == [doc1, doc2, doc3]
+        assert query not in caplog.text
+
     def test_init_reads_configured_mode(self, monkeypatch, mock_models, collaborators):
         # Given the fusion mode is configured
         monkeypatch.setattr("rag.system.RETRIEVAL_MODE", RetrievalMode.FUSION)

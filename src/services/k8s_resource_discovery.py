@@ -114,8 +114,7 @@ class K8sResourceDiscovery:
             return resource
 
         # if there are still multiple resources with the same kind, return the first one.
-        names = [r.name for r in filtered]
-        logger.warning(f"Multiple resources found with kind {resource_kind}: {names}. Returning the first one.")
+        logger.warning("Multiple resource kinds found; returning the first match")
         return filtered[0]
 
     def get_resource_kind_static(self, group_version: str, kind: str) -> ResourceKind:
@@ -130,7 +129,7 @@ class K8sResourceDiscovery:
         kind_local = kind.split(".")[0] if "." in kind else kind
 
         # Check if the group version exists in the resources.
-        logger.debug(f"looking for Kind {kind_local}: {group_version_local} in local api resources list...")
+        logger.debug("Looking up resource kind in local API resources")
         resource_kind: ResourceKind | None = None
         for group in K8sResourceDiscovery.api_resources:
             for version in group.versions:
@@ -186,14 +185,10 @@ class K8sResourceDiscovery:
         try:
             # First try static lookup.
             return self.get_resource_kind_static(group_version, kind)
-        except ValueError as e:
-            logger.warning(
-                f"Error while getting resource statically "
-                f"(group_version: {group_version}, kind: {kind}): {e}\n "
-                f"Looking up dynamically..."
-            )
+        except ValueError:
+            logger.warning("Static resource kind lookup failed; looking up dynamically")
             # If static lookup fails, try dynamic lookup.
             return await self.get_resource_kind_dynamic(group_version, kind)
-        except Exception:
-            logger.exception(f"Error while getting resource (group_version: {group_version}, kind: {kind})")
+        except Exception as e:
+            logger.error("Resource kind lookup failed (%s)", type(e).__name__)
             raise

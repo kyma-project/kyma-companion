@@ -13,6 +13,7 @@ from kubernetes.client.rest import ApiException
 
 from routers.common import ClusterRegionResponse
 from services.redis import get_redis
+from utils.exceptions import public_error_message
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -87,13 +88,13 @@ async def get_cluster_region(shoot_id: str) -> ClusterRegionResponse:
         try:
             cached = await redis.get_connection().get(_cache_key(shoot_id))
             if cached:
-                logger.debug(f"Cache hit for shoot_id={shoot_id}")
+                logger.debug("Cluster region cache hit")
                 return ClusterRegionResponse.model_validate_json(cached)
         except Exception:
-            logger.warning(f"Redis read failed for shoot_id={shoot_id}, proceeding without cache")
+            logger.warning("Cluster region cache read failed, proceeding without cache")
 
     # --- Fetch from KCP ---
-    logger.info(f"Cache miss for shoot_id={shoot_id}, fetching Runtime CR")
+    logger.info("Cluster region cache miss, fetching Runtime CR")
     try:
         dynamic_client = _get_dynamic_client()
         resource_api = dynamic_client.resources.get(
@@ -105,13 +106,13 @@ async def get_cluster_region(shoot_id: str) -> ClusterRegionResponse:
             label_selector=f"{_LABEL_SHOOT_NAME}={shoot_id}",
         )
     except ApiException as e:
-        logger.exception(f"Kubernetes API error fetching Runtime CR for shoot_id={shoot_id}")
+        logger.error("Kubernetes Runtime lookup failed with status %s", e.status)
         raise HTTPException(
             status_code=e.status if isinstance(e.status, int) else HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Failed to fetch Runtime CR: {e.reason}",
+            detail=public_error_message(e),
         ) from e
     except Exception as e:
-        logger.exception(f"Unexpected error fetching Runtime CR for shoot_id={shoot_id}")
+        logger.error("Kubernetes Runtime lookup failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to fetch Runtime CR.",
@@ -121,14 +122,14 @@ async def get_cluster_region(shoot_id: str) -> ClusterRegionResponse:
     if not items:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
-            detail=f"Runtime CR not found for shoot-id '{shoot_id}'",
+            detail="Runtime CR not found",
         )
 
     if len(items) > 1:
-        logger.error(f"Multiple Runtime CRs found for shoot_id={shoot_id} (count={len(items)})")
+        logger.error("Multiple Runtime CRs found (count=%s)", len(items))
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Multiple Runtime CRs found for shoot-id '{shoot_id}'",
+            detail="Multiple Runtime CRs found",
         )
 
     labels: dict = items[0].get("metadata", {}).get("labels", {}) or {}
@@ -142,8 +143,8 @@ async def get_cluster_region(shoot_id: str) -> ClusterRegionResponse:
                 _CACHE_TTL_SECONDS,
                 response.model_dump_json(by_alias=True),
             )
-            logger.debug(f"Cached cluster region for shoot_id={shoot_id}")
+            logger.debug("Cached cluster region")
         except Exception:
-            logger.warning(f"Redis write failed for shoot_id={shoot_id}, continuing without cache")
+            logger.warning("Cluster region cache write failed, continuing without cache")
 
     return response

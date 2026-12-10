@@ -71,7 +71,7 @@ class LLMReranker(IReranker):
         :param output_limit: The maximum number of documents to return.
         :return: A list of reranked documents.
         """
-        logger.info(f"Reranking documents for queries: {queries}")
+        logger.info("Reranking documents")
         docs = []
         try:
             # Use RRF to get relevant documents with limit output_limit + 3.
@@ -80,8 +80,8 @@ class LLMReranker(IReranker):
                 docs = flatten_unique(docs_list, output_limit)
             # Use the LLM model to rerank the documents with limit output_limit.
             return await self._chain_ainvoke(docs, queries, output_limit)
-        except Exception:
-            logger.exception(f"Failed to rerank documents, return top {output_limit} unique documents")
+        except Exception as e:
+            logger.error("Document reranking failed (%s); returning up to %s documents", type(e).__name__, output_limit)
             return docs[:output_limit]
 
     async def _chain_ainvoke(self, docs: list[Document], queries: list[str], limit: int) -> list[Document]:

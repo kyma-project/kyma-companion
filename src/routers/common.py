@@ -256,11 +256,11 @@ class _ModelsRegistry(metaclass=SingletonMeta):
             model_factory = ModelFactory(config=config)
             self.models: dict[str, IModel | Embeddings] = model_factory.create_models()
         except Exception as e:
-            logger.exception("Failed to initialize models")
+            logger.error("Model initialization failed (%s)", type(e).__name__)
             SingletonMeta.reset_instance(_ModelsRegistry)
             raise HTTPException(
                 status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-                detail=f"Failed to initialize models: {str(e)}",
+                detail="Failed to initialize models",
             ) from e
 
 
@@ -271,11 +271,11 @@ class _SearchToolRegistry(metaclass=SingletonMeta):
         try:
             self.tool = SearchKymaDocTool(models)
         except Exception as e:
-            logger.exception("Failed to initialize search tool")
+            logger.error("Search tool initialization failed (%s)", type(e).__name__)
             SingletonMeta.reset_instance(_SearchToolRegistry)
             raise HTTPException(
                 status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-                detail=f"Failed to initialize search tool: {str(e)}",
+                detail="Failed to initialize search tool",
             ) from e
 
 
@@ -350,7 +350,7 @@ async def init_k8s_client(
     try:
         k8s_auth_headers.validate_headers()
     except Exception as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+        raise HTTPException(status_code=422, detail="Invalid Kubernetes authentication headers") from e
 
     # Note: K8sClient initialization doesn't immediately validate connection
     # Connection validation is deferred until first API call (lazy initialization)
@@ -400,7 +400,7 @@ async def get_k8s_auth_headers_from_encrypted_payload(
     except ValueError as e:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
-            detail=str(e),
+            detail="Invalid encrypted cluster authentication headers",
         ) from e
     except Exception as e:
         raise HTTPException(
@@ -532,8 +532,8 @@ async def load_conversation_history(redis_conn: Redis, session_id: str) -> list[
             return []
 
         return _deserialize_messages(json.loads(raw))
-    except Exception:
-        logger.exception("Failed to load conversation history from Redis")
+    except Exception as e:
+        logger.error("Conversation history load failed (%s)", type(e).__name__)
         return []
 
 
@@ -561,5 +561,5 @@ async def save_conversation_history(redis_conn: Redis, session_id: str, messages
             secrets.token_hex(32),
             _legacy_conversation_id(messages_data),
         )
-    except Exception:
-        logger.exception("Failed to save conversation history to Redis")
+    except Exception as e:
+        logger.error("Conversation history persistence failed (%s)", type(e).__name__)

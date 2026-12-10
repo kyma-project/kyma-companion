@@ -64,7 +64,7 @@ async def get_relevant_context_from_k8s_cluster(message: Message, k8s_client: IK
         context = f"{pods_section}\n{metrics_section}\n{events_section}"
 
     elif is_non_empty_str(namespace) and kind.lower() == "namespace":
-        logger.debug(f"Verifying that namespace '{namespace}' exists")
+        logger.debug("Verifying namespace exists")
         try:
             await k8s_client.get_namespace(namespace)
             namespace_exists = True
@@ -86,7 +86,7 @@ async def get_relevant_context_from_k8s_cluster(message: Message, k8s_client: IK
             )
 
     elif is_non_empty_str(kind) and is_non_empty_str(api_version):
-        logger.info(f"Fetching all entities of Kind {kind} with API version {api_version}")
+        logger.info("Fetching Kubernetes resource overview")
         resources = yaml.dump(
             k8s_client.describe_resource(
                 api_version=api_version,
