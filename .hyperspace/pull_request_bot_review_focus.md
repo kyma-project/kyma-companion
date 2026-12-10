@@ -2,30 +2,34 @@
 
 ## Security Gate for `pull_request_target` Workflows
 
-Any GitHub Actions workflow triggered by `pull_request_target` **must** enforce the codeowner-authorization gate. Flag a violation if any of the following are true:
+Any GitHub Actions workflow triggered by `pull_request_target` that runs PR-influenced code or uses secrets **must** be gated by the `e2e` GitHub environment, which requires codeowner approval before the job runs. The former `check-codeowner-auth` action and `authorize` job were removed because they depended on `GIT_BOT_TOKEN`, which is no longer available; do **not** ask for them to be added back. Flag a violation if any of the following are true:
 
-1. **Missing `authorize` job** — The workflow does not define an `authorize` job that uses  
-   `kyma-project/kyma-companion/.github/actions/check-codeowner-auth@main`.
-2. **Broken `needs` chain** — Any job in the workflow does not depend on `authorize` (directly or transitively through other jobs that themselves require `authorize`).
-3. **Gate removed or weakened** — A PR modifies an existing `pull_request_target` workflow and removes or bypasses the `authorize` job or its `needs` dependency.
+1. **Missing environment gate** — The workflow has no job that sets `environment: e2e`.
+2. **Broken `needs` chain** — Any other job in the workflow does not depend on the gated job (directly or transitively through other jobs that themselves depend on it) and does not set `environment: e2e` itself.
+3. **Gate removed or weakened** — A PR modifies an existing `pull_request_target` workflow and removes or bypasses the `environment: e2e` setting or the `needs` dependency on the gated job.
 
 ### Expected Pattern
 
 ```yaml
 jobs:
-  authorize:
+  gate:
     runs-on: ubuntu-latest
+    environment: e2e # requires codeowner approval
     steps:
-      - uses: kyma-project/kyma-companion/.github/actions/check-codeowner-auth@main
-        with:
-          github-token: ${{ secrets.GIT_BOT_TOKEN }}
+      - run: echo "environment gate passed"
 
-  # Every subsequent job must include `needs: authorize`
-  # (directly, or transitively via another job that needs authorize)
+  # Every subsequent job must include `needs: gate`
+  # (directly, or transitively via another job that needs gate)
   build:
-    needs: authorize
+    needs: gate
     ...
 ```
+
+A single job may also set `environment: e2e` directly instead of using a separate `gate` job, as long as every other job in the workflow depends on it.
+
+### Exempt Workflows
+
+Workflows triggered only on `pull_request_target` type `closed` that never check out or execute PR code and never expose secrets to PR-controlled input may omit the gate. Today these are `cleanup-eval-baseline-artifacts.yaml` and `update-eval-baseline.yaml`; each documents the reason in a comment at the top of the file. Flag any change that makes such a workflow check out the PR head or run PR-controlled code without the gate.
 
 ### Scope
 
