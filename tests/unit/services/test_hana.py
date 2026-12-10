@@ -4,7 +4,38 @@ from unittest.mock import MagicMock, patch
 import pytest
 from hdbcli import dbapi
 
-from services.hana import Hana, get_hana
+from services.hana import Hana, _get_hana_connection, get_hana
+
+
+def test_hana_connection_requires_verified_tls(monkeypatch):
+    """The production factory requires encryption and certificate validation on any configured port."""
+    monkeypatch.setattr("services.hana.DATABASE_URL", "hana.example.com")
+    monkeypatch.setattr("services.hana.DATABASE_PORT", 30015)
+    monkeypatch.setattr("services.hana.DATABASE_USER", "synthetic-user")
+    monkeypatch.setattr("services.hana.DATABASE_PASSWORD", "synthetic-password")
+    with patch("services.hana.dbapi.Connection") as connect:
+        assert _get_hana_connection() is connect.return_value
+    connect.assert_called_once_with(
+        address="hana.example.com",
+        port=30015,
+        user="synthetic-user",
+        password="synthetic-password",
+        encrypt=True,
+        sslValidateCertificate=True,
+    )
+
+
+def test_hana_tls_failure_does_not_retry_without_verification():
+    """A driver TLS error leaves HANA unavailable instead of falling back to plaintext."""
+    Hana._reset_for_tests()
+    try:
+        with patch("services.hana.dbapi.Connection", side_effect=dbapi.Error(1, "synthetic TLS failure")) as connect:
+            assert not Hana().has_connection()
+        connect.assert_called_once()
+        assert connect.call_args.kwargs["encrypt"] is True
+        assert connect.call_args.kwargs["sslValidateCertificate"] is True
+    finally:
+        Hana._reset_for_tests()
 
 
 class TestHana:

@@ -117,6 +117,8 @@ def _get_hana_connection() -> dbapi.Connection:
         port=DATABASE_PORT,
         user=str(DATABASE_USER),
         password=str(DATABASE_PASSWORD),
+        encrypt=True,
+        sslValidateCertificate=True,
     )
 
 
