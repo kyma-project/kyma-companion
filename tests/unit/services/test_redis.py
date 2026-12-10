@@ -2,7 +2,24 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from services.redis import Redis, get_redis
+from services.redis import Redis, _get_redis_connection, get_redis
+
+
+@pytest.mark.parametrize("username, expected_username", [("synthetic-acl-user", "synthetic-acl-user"), ("", None)])
+def test_connection_uses_configured_acl_identity(monkeypatch, username, expected_username):
+    """Configured ACL users reach the real Redis connection pool; empty users preserve password-only auth."""
+    monkeypatch.setattr("services.redis.REDIS_HOST", "redis.example.com")
+    monkeypatch.setattr("services.redis.REDIS_USER", username)
+    monkeypatch.setattr("services.redis.REDIS_PASSWORD", "synthetic-password")
+    monkeypatch.setattr("services.redis.REDIS_SSL_ENABLED", True)
+    with patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected network access")):
+        connection = _get_redis_connection()
+    options = connection.connection_pool.connection_kwargs
+    assert options["username"] == expected_username
+    assert options["password"] == "synthetic-password"
+    assert options["ssl_ca_certs"] == "/etc/secret/ca.crt"
+    assert options["ssl_check_hostname"] is True
+    assert options["ssl_cert_reqs"] == "required"
 
 
 class TestRedis:
