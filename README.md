@@ -113,7 +113,17 @@ Because the companion uses the FastAPI framework, read the following documentati
 For local development, you can configure LLMs by modifying the `config/config.json` file.
 To use a configuration file from a different location, set the `CONFIG_PATH` environment variable to the path of your desired JSON configuration file.
 
-`ALLOWED_K8S_DOMAINS` is a required JSON list of cluster domains that the companion may connect to, for example, `["kyma.ondemand.com"]`. The `x-cluster-url` host must equal an entry or be a subdomain of one, and the URL must use `https`. The application refuses to start if the list is empty or missing. See `config/config-example.json`.
+`ALLOWED_K8S_DOMAINS` is a required JSON list of strings with the cluster domains that the companion may connect to, for example, `["kyma.ondemand.com"]`. The application refuses to start if the list is empty, missing, or not a list of strings. See `config/config-example.json`.
+
+The allowlist applies to every request that uses a cluster URL, both in the REST API and the A2A endpoint. The `x-cluster-url` value must meet the following requirements:
+
+- It uses `https`.
+- Its host equals an allowlist entry or is a subdomain of one. IP-literal hosts, such as `10.0.0.8` or `fd00::8`, never match by suffix and need an exact allowlist entry.
+- It contains no credentials, query string, fragment, backslashes, whitespace or control characters, non-ASCII characters, IPv6 zone IDs (`%`), or invalid ports (including port `0`).
+
+If the allowlist is empty or invalid at runtime, the companion rejects every cluster URL. The companion does not follow HTTP redirects from the cluster API server and returns a `3xx` response as an error.
+
+The allowlist does not replace network controls. Keep it to narrowly scoped, trusted domains, and use egress controls that restrict outbound addresses and ports to cover DNS changes, DNS rebinding, and any configured proxy.
 
 ### Tracing
 
