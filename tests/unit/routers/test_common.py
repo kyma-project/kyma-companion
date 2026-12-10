@@ -130,7 +130,7 @@ class TestInitK8sClient:
                 ValueError("Invalid authentication: no credentials provided"),
                 None,
                 HTTPStatus.UNPROCESSABLE_ENTITY,
-                "Invalid authentication",
+                "Invalid Kubernetes authentication headers",
                 id="plain_headers_validation_error",
             ),
             pytest.param(
@@ -400,7 +400,7 @@ class TestInitSearchTool:
             ValueError("Client public key not found: session-123"),
             None,
             HTTPStatus.BAD_REQUEST,
-            "Client public key not found: session-123",
+            "Invalid encrypted cluster authentication headers",
             None,
             id="decrypt_raises_value_error",
         ),

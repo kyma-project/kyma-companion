@@ -8,7 +8,6 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from starlette.responses import JSONResponse
 
@@ -114,12 +113,14 @@ async def logging_middleware(request: Request, call_next: Callable[[Request], Aw
 
     # Log with structured data (works well with JSON formatter)
     client_host = request.client.host if request.client else "unknown"
+    route = request.scope.get("route") if isinstance(request.scope, dict) else None
+    route_path = getattr(route, "path", "<unmatched>")
     access_logger.log(
         level,
-        f'{client_host} - "{request.method} {request.url.path}" {response.status_code}',
+        f'{client_host} - "{request.method} {route_path}" {response.status_code}',
         extra={
             "method": request.method,
-            "path": request.url.path,
+            "path": route_path,
             "status_code": response.status_code,
             "duration_ms": round(duration_ms, 2),
             "client": client_host,
@@ -143,14 +144,14 @@ async def custom_http_exception_handler(
     exc: HTTPException | RequestValidationError | ResponseValidationError,
 ) -> JSONResponse:
     """An Exception Handler for HTTPException."""
-    logger.error("HTTPException", exc_info=(type(exc), exc, exc.__traceback__))
+    logger.error("Request failed (%s)", type(exc).__name__)
     return handle_http_exception(exc)
 
 
 @app.exception_handler(Exception)
 async def custom_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Exception Handler all exceptions other than HTTPException."""
-    logger.error("Unhandled exception occurred", exc_info=(type(exc), exc, exc.__traceback__))
+    logger.error("Request failed (%s)", type(exc).__name__)
     return JSONResponse(
         status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
         content={
@@ -167,17 +168,22 @@ def handle_http_exception(
     exc_detail: Any = []
     if isinstance(exc, HTTPException):
         status = exc.status_code
-        # Preserve detailed error messages from K8sClientError
+        # Preserve Kubernetes status behavior using the safe public error message.
         if isinstance(exc.__cause__, K8sClientError):
             return JSONResponse(
                 status_code=status,
-                content={"detail": exc.detail},
+                content={"detail": exc.__cause__.public_message},
             )
-    elif isinstance(exc, RequestValidationError | ResponseValidationError):
+    elif isinstance(exc, ResponseValidationError):
+        # Retain the existing 422 convention without serializing backend response data.
+        return JSONResponse(
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+            content={"error": "Validation Error", "message": "Response validation failed"},
+        )
+    elif isinstance(exc, RequestValidationError):
         status = HTTPStatus.UNPROCESSABLE_ENTITY
-        # Use FastAPI's jsonable_encoder to handle bytes and other non-JSON types
-        # This follows the same approach as FastAPI's built-in exception handler
-        exc_detail = jsonable_encoder(exc.errors())
+        # Validator messages, input, context and dynamic field names can contain credentials.
+        exc_detail = [{"type": "validation_error", "msg": "Invalid request data"} for _ in exc.errors()]
     else:
         status = HTTPStatus.INTERNAL_SERVER_ERROR
 

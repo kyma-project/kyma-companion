@@ -25,7 +25,7 @@ from routers.common import (
 )
 from services.k8s import IK8sClient
 from services.k8s_models import PodLogsResult
-from utils.exceptions import K8sClientError, NoLogsAvailableError
+from utils.exceptions import K8sClientError, NoLogsAvailableError, public_error_message
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -54,21 +54,21 @@ async def query_k8s_resource(
     """
     Query Kubernetes resources using the Kubernetes API.
     """
-    logger.info(f"K8s query request: uri={request.uri}")
+    logger.info("K8s query request")
 
     try:
         # Use k8s_query_tool from agents/k8s/tools/query.py
         result = await k8s_query_tool.ainvoke({"uri": request.uri, "k8s_client": k8s_client})
-        logger.info(f"K8s query completed successfully for uri={request.uri}")
+        logger.info("K8s query completed successfully")
         return K8sQueryResponse(data=result)
     except K8sClientError as e:
-        logger.error(f"K8s API error for uri={request.uri}: {e.status_code} - {e.message}")
+        logger.error("K8s query failed with status %s", e.status_code)
         raise HTTPException(
             status_code=e.status_code,
-            detail=f"Kubernetes API error: {e.message}",
+            detail=e.public_message,
         ) from e
     except Exception as e:
-        logger.exception(f"Error during K8s query for uri={request.uri}")
+        logger.error("K8s query failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="K8s query failed",
@@ -84,9 +84,7 @@ async def get_pod_logs(
     """
     Fetch logs from a Kubernetes pod container.
     """
-    logger.info(
-        f"Pod logs request: pod={request.name}, namespace={request.namespace}, container={request.container_name}"
-    )
+    logger.info("Pod logs request")
 
     try:
         result = await fetch_pod_logs_tool.ainvoke(
@@ -98,7 +96,7 @@ async def get_pod_logs(
             }
         )
 
-        logger.info(f"Successfully fetched logs for pod={request.name}")
+        logger.info("Successfully fetched pod logs")
 
         # Tool returns dict (serialized Pydantic model), reconstruct for response
         pod_logs_result = PodLogsResult.model_validate(result)
@@ -107,25 +105,19 @@ async def get_pod_logs(
         response.status_code = pod_logs_result.status_code
 
     except NoLogsAvailableError as e:
-        logger.warning(
-            f"No log data or diagnostic info available for pod={request.name}, "
-            f"namespace={request.namespace}, container={request.container_name}"
-        )
+        logger.warning("No pod logs or diagnostic information available")
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
-            detail=e.message,
+            detail=public_error_message(e),
         ) from e
     except K8sClientError as e:
-        logger.error(
-            f"K8s error fetching logs for pod={request.name}, "
-            f"namespace={request.namespace}: {e.status_code} - {e.message}"
-        )
+        logger.error("Pod logs request failed with status %s", e.status_code)
         raise HTTPException(
             status_code=e.status_code,
-            detail=f"Kubernetes error: {e.message}",
+            detail=e.public_message,
         ) from e
     except Exception as e:
-        logger.exception(f"Error fetching logs for pod={request.name}, namespace={request.namespace}")
+        logger.error("Pod logs request failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to fetch pod logs",
@@ -147,7 +139,7 @@ async def get_k8s_overview(
     """
     Get an overview of the Kubernetes cluster or namespace.
     """
-    logger.info(f"K8s overview request: namespace={request.namespace}, resource_kind={request.resource_kind}")
+    logger.info("K8s overview request")
 
     try:
         # Use k8s_overview_query_tool from agents/k8s/tools/query.py
@@ -159,22 +151,17 @@ async def get_k8s_overview(
             }
         )
 
-        logger.info(f"Successfully retrieved overview for namespace={request.namespace}")
+        logger.info("Successfully retrieved K8s overview")
 
         return K8sOverviewResponse(context=context)
     except K8sClientError as e:
-        logger.error(
-            f"K8s error for namespace={request.namespace}, "
-            f"resource_kind={request.resource_kind}: {e.status_code} - {e.message}"
-        )
+        logger.error("K8s overview request failed with status %s", e.status_code)
         raise HTTPException(
             status_code=e.status_code,
-            detail=f"Kubernetes error: {e.message}",
+            detail=e.public_message,
         ) from e
     except Exception as e:
-        logger.exception(
-            f"Error getting overview for namespace={request.namespace}, resource_kind={request.resource_kind}"
-        )
+        logger.error("K8s overview request failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to get K8s overview",

@@ -165,8 +165,8 @@ async def test_request_validation_error_with_bytes_input(mock_request, mock_call
     assert isinstance(content["detail"], list)
     assert len(content["detail"]) > 0
 
-    # Verify bytes have been converted to string
+    # Invalid request values and validator context are never reflected.
     error_detail = content["detail"][0]
-    assert "input" in error_detail
-    assert isinstance(error_detail["input"], str)  # Should be string, not bytes
-    assert error_detail["input"] == "invalid json"
+    assert "input" not in error_detail
+    assert "ctx" not in error_detail
+    assert error_detail["msg"] == "Invalid request data"

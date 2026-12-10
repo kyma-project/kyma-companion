@@ -30,8 +30,8 @@ class Redis(metaclass=SingletonMeta):
     def __init__(self, connection_factory: Callable[[], AsyncRedis] | None = None) -> None:
         try:
             self.connection = connection_factory() if connection_factory else _get_redis_connection()
-        except Exception:
-            logger.exception("Error with Redis connection")
+        except Exception as e:
+            logger.error("Redis connection failed (%s)", type(e).__name__)
             self.connection = None
 
     async def is_connection_operational(self) -> bool:
@@ -46,8 +46,8 @@ class Redis(metaclass=SingletonMeta):
             if await self.connection.ping():
                 logger.debug("Redis connection is ready.")
                 return True
-        except Exception:
-            logger.exception("Redis connection failed")
+        except Exception as e:
+            logger.error("Redis connection check failed (%s)", type(e).__name__)
             return False
         logger.info("Redis connection is not ready.")
         return False

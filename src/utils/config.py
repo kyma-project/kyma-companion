@@ -71,7 +71,7 @@ def get_config() -> Config:
     # Find the config file by searching upwards
     config_file = find_config_file(current_file_path.parent, target_config_file)
 
-    logger.info(f"Loading models config from: {config_file}")
+    logger.info("Loading models configuration")
     try:
         with config_file.open() as file:
             data = json.load(file)
@@ -81,8 +81,8 @@ def get_config() -> Config:
         config = Config(models=models_data, sanitization_config=sanitization_config)
         return config
     except json.JSONDecodeError:
-        logger.exception(f"Invalid JSON format in config file {config_file}")
+        logger.error("Invalid JSON format in models configuration")
         raise
-    except Exception:
-        logger.exception(f"Error loading config from {config_file}")
+    except Exception as e:
+        logger.error("Models configuration loading failed (%s)", type(e).__name__)
         raise

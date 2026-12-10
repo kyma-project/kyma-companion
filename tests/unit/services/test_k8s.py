@@ -983,7 +983,7 @@ class TestK8sClient:
                 aioresponses() as aio_mock_response,
                 pytest.raises(
                     K8sClientError,
-                    match=f"Failed to execute GET request to the Kubernetes API. Error: {error_message}",
+                    match=f"HTTP {error_status}: {HTTPStatus(error_status).phrase}",
                 ),
             ):
                 mock_url = get_url_for_paged_request(f"{k8s_client.k8s_auth_headers.x_cluster_url}/test/uri", "")
@@ -2170,7 +2170,8 @@ class TestK8sClient:
 
             # then: result should have 400 status code and diagnostic context
             assert result.status_code == HTTPStatus.BAD_REQUEST
-            assert "not valid for pod" in result.logs.current_container
+            assert "HTTP 400: Bad Request" in result.logs.current_container
+            assert "not valid for pod" not in result.logs.current_container
             assert result.diagnostic_context is not None
             assert "nginx" in result.diagnostic_context.container_statuses
 

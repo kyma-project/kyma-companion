@@ -124,7 +124,8 @@ class TestHanaDBRetriever:
             with pytest.raises(type(expected_error)) as exc_info:
                 await retriever.aretrieve(query, top_k)
             assert str(exc_info.value) == str(expected_error)
-            mock_logger.exception.assert_called_once_with(f"Error retrieving documents for query: {query}")
+            mock_logger.error.assert_called_once_with("Document retrieval failed (%s)", type(expected_error).__name__)
+            mock_logger.exception.assert_not_called()
             # check metric.
             after_failure_metric_value = CustomMetrics().registry.get_sample_value(metric_name, {"is_success": "False"})
             assert after_failure_metric_value > before_failure_metric_value

@@ -69,7 +69,7 @@ class HanaDBRetriever:
             # record latency.
             await CustomMetrics().record_hanadb_latency(time.perf_counter() - start_time, True)
         except Exception as e:
-            logger.exception(f"Error retrieving documents for query: {query}")
+            logger.error("Document retrieval failed (%s)", type(e).__name__)
             await CustomMetrics().record_hanadb_latency(time.perf_counter() - start_time, False)
             raise e
         return docs

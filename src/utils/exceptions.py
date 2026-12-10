@@ -1,6 +1,9 @@
 import json
 from http import HTTPStatus
 
+from fastapi import HTTPException
+from kubernetes.client.exceptions import ApiException
+
 # HTTP status code validation range
 # Covers standard codes (100-511) and common non-standard codes up to 599
 _MIN_HTTP_STATUS_CODE = 100  # HTTPStatus.CONTINUE
@@ -85,12 +88,7 @@ class K8sClientError(Exception):
         status_code: int = HTTPStatus.INTERNAL_SERVER_ERROR
 
         # Only extract status from Kubernetes ApiException that comes from HTTP response
-        if (
-            hasattr(exception, "__class__")
-            and exception.__class__.__name__ == "ApiException"
-            and hasattr(exception, "status")
-            and hasattr(exception, "http_resp")
-        ):
+        if isinstance(exception, ApiException):
             try:
                 code = int(exception.status)
                 # Validate it's a reasonable HTTP status code
@@ -108,15 +106,13 @@ class K8sClientError(Exception):
         )
 
     def _format_message(self) -> str:
-        """Format error message to match original format exactly."""
-        if self.tool_name and self.uri:
-            return f"failed executing {self.tool_name} with URI: {self.uri},raised the following error: {self.message}"
-        elif self.tool_name:
-            return f"failed executing {self.tool_name}, raised the following error: {self.message}"
-        elif self.uri:
-            return f"with URI: {self.uri}, raised the following error: {self.message}"
-        else:
-            return self.message
+        """Use the safe public message when frameworks stringify tool exceptions."""
+        return self.public_message
+
+    @property
+    def public_message(self) -> str:
+        """Return useful status information without backend text or resource identifiers."""
+        return public_http_error_message(self.status_code, "Kubernetes API request failed")
 
     def __str__(self) -> str:
         return self._format_message()
@@ -126,3 +122,28 @@ class K8sClientError(Exception):
         # compatibility. LangChain uses repr(exception) when formatting
         # tool error messages
         return self._format_message()
+
+
+def public_http_error_message(status_code: int, prefix: str = "Request failed") -> str:
+    """Describe an HTTP failure using only its numeric status and standard reason."""
+    if not _MIN_HTTP_STATUS_CODE <= status_code <= _MAX_HTTP_STATUS_CODE:
+        status_code = HTTPStatus.INTERNAL_SERVER_ERROR
+    try:
+        phrase = HTTPStatus(status_code).phrase
+    except ValueError:
+        phrase = "Unknown status"
+    return f"{prefix} (HTTP {status_code}: {phrase})."
+
+
+def public_error_message(error: Exception) -> str:
+    """Return a stable public or model-facing message for recognized backend errors."""
+    if isinstance(error, K8sClientError):
+        return error.public_message
+    if isinstance(error, NoLogsAvailableError):
+        return "No pod logs or diagnostic information are available."
+    if isinstance(error, HTTPException):
+        return public_http_error_message(error.status_code)
+    if isinstance(error, ApiException):
+        status = error.status if isinstance(error.status, int) else HTTPStatus.INTERNAL_SERVER_ERROR
+        return public_http_error_message(status, "Kubernetes API request failed")
+    return "The operation failed. Please try again later."

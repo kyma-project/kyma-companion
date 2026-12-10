@@ -62,7 +62,7 @@ class RAGSystem:
 
     async def aretrieve(self, query: Query, top_k: int = 5) -> list[Document]:
         """Retrieve documents for a given query using the configured retrieval mode."""
-        logger.info(f"Retrieving documents for query: {query.text} (mode: {self.mode})")
+        logger.info("Retrieving documents (mode: %s)", self.mode)
 
         if self.mode == RetrievalMode.VECTOR:
             return await self._aretrieve_vector(query, top_k)

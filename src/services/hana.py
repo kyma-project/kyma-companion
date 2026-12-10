@@ -33,11 +33,11 @@ class Hana(metaclass=SingletonMeta):
     def __init__(self, connection_factory: Callable[[], dbapi.Connection] | None = None) -> None:
         try:
             self.connection = connection_factory() if connection_factory else _get_hana_connection()
-        except dbapi.Error:
-            logger.exception("Connection to Hana Cloud failed.")
+        except dbapi.Error as e:
+            logger.error("HANA connection failed (%s)", type(e).__name__)
             self.connection = None
-        except Exception:
-            logger.exception("Unknown error occurred.")
+        except Exception as e:
+            logger.error("HANA connection failed (%s)", type(e).__name__)
             self.connection = None
 
     def is_connection_operational(self) -> bool:
@@ -72,8 +72,8 @@ class Hana(metaclass=SingletonMeta):
             self._last_health_check = now
             self._last_health_state = True
             return True
-        except Exception:
-            logger.exception("Error while connecting to HANA DB.")
+        except Exception as e:
+            logger.error("HANA connection check failed (%s)", type(e).__name__)
             self._last_health_check = now
             self._last_health_state = False
             return False

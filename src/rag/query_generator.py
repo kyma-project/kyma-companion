@@ -55,10 +55,7 @@ class QueryGenerator:
                 {"query": query},
             )
             return cast(Queries, queries)
-        except Exception:
-            logger.exception(
-                "Error generating alternative queries for the query: %s",
-                query,
-            )
+        except Exception as e:
+            logger.error("Alternative query generation failed (%s)", type(e).__name__)
             logger.info("Returning the original query as a fallback")
             return Queries(queries=[query])

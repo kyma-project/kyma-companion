@@ -68,4 +68,4 @@ class TestK8sAPIErrorHandling:
             assert exc_info.value.status_code == expected_status, (
                 f"Failed: {test_description} - expected {expected_status}, got {exc_info.value.status_code}"
             )
-            assert "error" in exc_info.value.detail.lower()
+            assert f"HTTP {status_code}: {HTTPStatus(status_code).phrase}" in exc_info.value.detail

@@ -2,6 +2,7 @@ from http import HTTPStatus
 from unittest.mock import MagicMock
 
 import pytest
+from kubernetes.client.exceptions import ApiException
 
 from utils.exceptions import K8sClientError, parse_k8s_error_response
 
@@ -121,25 +122,24 @@ class TestK8sClientError:
                 "Resource not found",
                 "get_resource",
                 "/api/v1/pods/test",
-                "failed executing get_resource with URI: /api/v1/pods/test,"
-                "raised the following error: Resource not found",
+                "Kubernetes API request failed (HTTP 500: Internal Server Error).",
             ),
             # Only tool_name
             (
                 "Connection timeout",
                 "list_pods",
                 "",
-                "failed executing list_pods, raised the following error: Connection timeout",
+                "Kubernetes API request failed (HTTP 500: Internal Server Error).",
             ),
             # Only uri
             (
                 "Invalid request",
                 "",
                 "/api/v1/namespaces/default/pods",
-                "with URI: /api/v1/namespaces/default/pods, raised the following error: Invalid request",
+                "Kubernetes API request failed (HTTP 500: Internal Server Error).",
             ),
             # Only message
-            ("Generic error", "", "", "Generic error"),
+            ("Generic error", "", "", "Kubernetes API request failed (HTTP 500: Internal Server Error)."),
         ],
     )
     def test_format_message(self, message, tool_name, uri, expected):
@@ -229,7 +229,7 @@ class TestK8sClientError:
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 lambda msg: "Error" in str(msg),
             ),
-            # ApiException without http_resp
+            # Real ApiException objects retain status without retaining http_resp.
             (
                 "api_exception",
                 {
@@ -239,7 +239,7 @@ class TestK8sClientError:
                 },
                 "test_tool",
                 "",
-                HTTPStatus.INTERNAL_SERVER_ERROR,
+                HTTPStatus.NOT_FOUND,
                 lambda msg: "Error" in str(msg),
             ),
             # ApiException with boundary status codes
@@ -305,15 +305,7 @@ class TestK8sClientError:
         if exception_type == "k8s_client_error":
             exception = K8sClientError(**exception_data)
         elif exception_type == "api_exception":
-            mock_exception = MagicMock()
-            mock_exception.__class__.__name__ = "ApiException"
-            mock_exception.status = exception_data["status"]
-            if exception_data["has_http_resp"]:
-                mock_exception.http_resp = MagicMock()
-            else:
-                delattr(mock_exception, "http_resp")
-            mock_exception.__str__ = MagicMock(return_value=exception_data["error_msg"])
-            exception = mock_exception
+            exception = ApiException(status=exception_data["status"], reason=exception_data["error_msg"])
         elif exception_type == "generic":
             exception = ValueError(exception_data["error_msg"])
         elif exception_type == "custom_exception":
