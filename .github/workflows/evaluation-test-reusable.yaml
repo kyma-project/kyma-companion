@@ -42,7 +42,7 @@ jobs:
     environment: e2e
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.TEST_REF }}
           repository: ${{ inputs.TEST_REPO_FULLNAME }}
@@ -291,7 +291,7 @@ jobs:
       - name: Upload evaluation report artifact
         if: ${{ always() && steps.render-report.outputs.report_generated == 'true' }}
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation-report
           path: tests/blackbox/report
@@ -306,7 +306,7 @@ jobs:
       - name: Upload evaluation metrics artifact
         if: ${{ inputs.RUN_EVALUATION_TESTS && steps.run-evaluation.outcome == 'success' }}
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.PR_NUMBER != '' && format('evaluation-metrics-PR-{0}', inputs.PR_NUMBER) || 'evaluation-metrics' }}
           path: tests/blackbox/metrics.json
