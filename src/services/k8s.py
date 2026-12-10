@@ -1,8 +1,6 @@
 import asyncio
 import base64
-import contextlib
 import copy
-import os
 import ssl
 import tempfile
 from enum import StrEnum
@@ -254,9 +252,6 @@ class K8sClient:
     )
 
     k8s_auth_headers: K8sAuthHeaders
-    ca_temp_filename: str = ""
-    client_cert_temp_filename: str = ""
-    client_key_temp_filename: str = ""
     _dynamic_client: dynamic.DynamicClient | None
     data_sanitizer: IDataSanitizer | None
     api_client: Any
@@ -277,45 +272,24 @@ class K8sClient:
         """Initialize the K8sClient object."""
         self.k8s_auth_headers = k8s_auth_headers
 
-        with tempfile.NamedTemporaryFile(delete=False) as ca_file:
-            ca_file.write(self.k8s_auth_headers.get_decoded_certificate_authority_data())
-        self.ca_temp_filename = ca_file.name
-        self.client_ssl_context = ssl.create_default_context(cafile=self.ca_temp_filename)
+        self.client_ssl_context = ssl.create_default_context(
+            cadata=self.k8s_auth_headers.get_decoded_certificate_authority_data().decode("ascii")
+        )
 
         if self.k8s_auth_headers.get_auth_type() == AuthType.CLIENT_CERTIFICATE:
-            # Write the client certificate data to a temporary file.
-            with tempfile.NamedTemporaryFile(delete=False) as client_cert_file:
+            # Python's SSLContext loads client certificates from paths. Keep those
+            # files only while loading the context; both transports reuse it.
+            with tempfile.NamedTemporaryFile() as client_cert_file, tempfile.NamedTemporaryFile() as client_key_file:
                 client_cert_file.write(self.k8s_auth_headers.get_decoded_client_certificate_data())
-            self.client_cert_temp_filename = client_cert_file.name
-
-            # Write the client key data to a temporary file.
-            with tempfile.NamedTemporaryFile(delete=False) as client_key_file:
                 client_key_file.write(self.k8s_auth_headers.get_decoded_client_key_data())
-            self.client_key_temp_filename = client_key_file.name
-            self.client_ssl_context.load_cert_chain(
-                certfile=self.client_cert_temp_filename,
-                keyfile=self.client_key_temp_filename,
-            )
+                client_cert_file.flush()
+                client_key_file.flush()
+                self.client_ssl_context.load_cert_chain(certfile=client_cert_file.name, keyfile=client_key_file.name)
 
         # Delay dynamic_client creation until first use
         self._dynamic_client = None
 
         self.data_sanitizer = data_sanitizer
-
-    def __del__(self) -> None:
-        """Destructor to remove the temporary file containing certificates data."""
-        self._cleanup_temp_files()
-
-    def _cleanup_temp_files(self) -> None:
-        """Remove temporary certificate files created during initialization."""
-        for filename in (
-            getattr(self, "ca_temp_filename", ""),
-            getattr(self, "client_cert_temp_filename", ""),
-            getattr(self, "client_key_temp_filename", ""),
-        ):
-            if filename:
-                with contextlib.suppress(OSError):
-                    os.remove(filename)
 
     def get_api_server(self) -> str:
         """Returns the URL of the Kubernetes cluster."""
@@ -339,21 +313,19 @@ class K8sClient:
         conf = client.Configuration()
         conf.host = self.get_api_server()
         conf.verify_ssl = True
-        conf.ssl_ca_cert = self.ca_temp_filename
-
-        if self.k8s_auth_headers.get_auth_type() == AuthType.CLIENT_CERTIFICATE:
-            conf.cert_file = self.client_cert_temp_filename
-            conf.key_file = self.client_key_temp_filename
-        elif self.k8s_auth_headers.get_auth_type() == AuthType.TOKEN:
+        if self.k8s_auth_headers.get_auth_type() == AuthType.TOKEN:
             token = self.k8s_auth_headers.x_k8s_authorization
             if token is None:
                 raise ValueError("Missing bearer token.")
             conf.api_key_prefix["BearerToken"] = "Bearer"
             conf.api_key["BearerToken"] = token
-        else:
+        elif self.k8s_auth_headers.get_auth_type() != AuthType.CLIENT_CERTIFICATE:
             raise ValueError("Unknown authentication type.")
 
         self.api_client = client.api_client.ApiClient(configuration=conf)
+        # urllib3 receives the already loaded CA/client identity, so discovery and
+        # later resource requests never need certificate files on disk.
+        self.api_client.rest_client.pool_manager.connection_pool_kw["ssl_context"] = self.client_ssl_context
         return dynamic.DynamicClient(self.api_client)
 
     def _get_auth_headers(self) -> dict:
