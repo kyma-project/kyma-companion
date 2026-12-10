@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 
 from agents.kyma.react_agent import UINavigationContext
 from routers.kyma_agent_a2a import KymaAgentExecutor, _build_human_content, _get_cluster_id, build_kyma_a2a_app
+from services.k8s import K8sAuthHeaders
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -245,8 +246,14 @@ class TestKymaAgentExecutorExecute:
             await executor.execute(ctx, event_queue)
 
     @pytest.mark.asyncio
-    async def test_happy_path_enqueues_message(self, executor, event_queue):
+    async def test_happy_path_enqueues_message(self, executor, event_queue, monkeypatch):
         """Execute should enqueue a Message with the agent's answer."""
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", ["example.com"])
+        auth_headers = K8sAuthHeaders(
+            x_cluster_url="https://api.example.com",
+            x_cluster_certificate_authority_data="Y2E=",
+            x_k8s_authorization="Bearer test-token",
+        )
         ctx = _make_request_context(
             text="list all namespaces",
             metadata={
@@ -280,7 +287,7 @@ class TestKymaAgentExecutorExecute:
             mock_config.return_value = MagicMock(sanitization_config=None)
             mock_redis_cls.return_value = MagicMock()
             mock_enc_cls.return_value = MagicMock()
-            mock_headers.return_value = MagicMock()
+            mock_headers.return_value = auth_headers
             mock_sanitizer_cls.return_value = MagicMock()
             mock_k8s_cls.return_value = _fake_k8s_client()
             mock_models_cls.return_value = MagicMock(models={})
@@ -292,6 +299,9 @@ class TestKymaAgentExecutorExecute:
             mock_agent_cls.return_value = mock_agent_instance
 
             await executor.execute(ctx, event_queue)
+            mock_k8s_cls.assert_called_once_with(
+                k8s_auth_headers=auth_headers, data_sanitizer=mock_sanitizer_cls.return_value
+            )
 
         event = await event_queue.dequeue_event()
         assert isinstance(event, Message)
@@ -315,6 +325,49 @@ class TestKymaAgentExecutorExecute:
             "tool_call_count": 0,
             "tool_call_counts": {},
         }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("cluster_url", "validation_error"),
+        [
+            ("https://api.disallowed.com", "is not allowed"),
+            ("http://api.example.com", "https scheme"),
+        ],
+    )
+    async def test_rejects_invalid_cluster_url_before_client_creation(
+        self, executor, event_queue, monkeypatch, cluster_url, validation_error
+    ):
+        """The executor validates decrypted credentials itself, before any client or agent is created.
+
+        K8sClient is mocked here, so this proves the check does not depend on the client constructor.
+        """
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", ["example.com"])
+        auth_headers = K8sAuthHeaders(
+            x_cluster_url=cluster_url,
+            x_cluster_certificate_authority_data="Y2E=",
+            x_k8s_authorization="Bearer test-token",
+        )
+        ctx = _make_request_context()
+
+        with (
+            patch("routers.kyma_agent_a2a.init_config"),
+            patch("routers.kyma_agent_a2a.Redis"),
+            patch("routers.kyma_agent_a2a.EncryptionCache"),
+            patch(
+                "routers.kyma_agent_a2a.get_k8s_auth_headers_from_encrypted_payload",
+                new_callable=AsyncMock,
+                return_value=auth_headers,
+            ),
+            patch("routers.kyma_agent_a2a.K8sClient") as mock_k8s_cls,
+            patch("routers.kyma_agent_a2a.KymaReActAgent") as mock_agent_cls,
+        ):
+            with pytest.raises(InvalidParamsError) as exc_info:
+                await executor.execute(ctx, event_queue)
+
+            assert isinstance(exc_info.value.__cause__, ValueError)
+            assert validation_error in str(exc_info.value.__cause__)
+            mock_k8s_cls.assert_not_called()
+            mock_agent_cls.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_raises_internal_error_on_k8s_client_error(self, executor, event_queue):
