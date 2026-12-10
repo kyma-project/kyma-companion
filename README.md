@@ -67,11 +67,31 @@ If you are a PyCharm user and want to use the virtual environment created by Poe
 
 ### Redis Server
 
-Before running the application, you must provide the Redis server. It stores the conversation with a large language model (LLM).
-Therefore, provide **REDIS_URL** as an environment variable.
+Before running the application, you must provide the Redis server. It stores the conversation with a large language model (LLM), usage records, and encryption-related cache state.
 
 For details on how to create a Redis server, read [Create Redis](https://github.tools.sap/kyma/ai-force/blob/main/docs/infrastructure/setup.md#15-redis). <!--the link must be replaced when the OS documentation is available -->
-For example, `REDIS_URL="redis://{host or ip}:6379"`
+
+#### Configuration
+
+The Kyma Companion service connects to Redis using the following separate settings. It does **not** read `REDIS_URL`; setting `REDIS_URL` alone does not configure the service or its transport security.
+
+| Variable | Default | Description |
+|---|---|---|
+| `REDIS_HOST` | `localhost` | Redis host name or IP address. |
+| `REDIS_PORT` | `6379` | Redis port. |
+| `REDIS_USER` | empty | Named Redis ACL user. If empty, the client authenticates only with the password (default user). |
+| `REDIS_PASSWORD` | empty | Password for the Redis user. |
+| `REDIS_DB_NUMBER` | `0` | Redis database number. |
+| `REDIS_SSL_ENABLED` | `false` | Boolean: `true`/`false`, `1`/`0`, `yes`/`no`, or `on`/`off` (case-insensitive, surrounding whitespace ignored). An empty value means `false`. Any other value stops the service at startup. |
+
+`REDIS_URL` is used only by the black-box evaluation tests in `tests/blackbox`, which connect to Redis with a URL. Use the `rediss://` scheme in that URL for a TLS connection.
+
+#### TLS and authentication
+
+- **Dev, stage, and prod:** Redis requires TLS. Set `REDIS_SSL_ENABLED=true`. The service then verifies the server certificate and host name against the CA certificate at `/etc/secret/ca.crt` and requires TLS 1.3 or later. Certificate verification cannot be disabled.
+- **Authentication:** TLS encrypts the connection but does not authenticate the client. Configure `REDIS_USER` and `REDIS_PASSWORD` as the Redis server for your landscape requires.
+- **Local development (exception):** The defaults (`localhost`, no TLS, no credentials) are intended only for a Redis server on your own machine. Don't use them against a remote Redis server, because conversation data and credentials would be sent unencrypted. If TLS is disabled for a host other than `localhost` or a loopback address, the service logs a warning at startup.
+- **Evaluation (exception):** The evaluation workflow deploys a Redis server in a CI cluster, requests disabled authentication, and connects with a plain `redis://` URL. This setup is only for evaluation runs. Don't use it as a model for any landscape.
 
 ### Running Kyma Companion Locally
 
