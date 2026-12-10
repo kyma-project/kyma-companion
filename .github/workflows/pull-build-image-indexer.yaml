@@ -29,6 +29,7 @@ jobs:
       name: kyma-companion-indexer
       dockerfile: Dockerfile
       context: ./doc_indexer
+      tags: ${{ github.event.pull_request.head.sha }}
       export-tags: true
       platforms: |
         linux/amd64

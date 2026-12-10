@@ -18,6 +18,8 @@ jobs:
     if: contains(github.event.pull_request.labels.*.name, 'evaluation requested')
     runs-on: ubuntu-latest
     environment: e2e
+    outputs:
+      image: ${{ steps.image.outputs.image }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -47,17 +49,30 @@ jobs:
         run: |
           python ./scripts/python/wait-for-commit-check/run.py
 
+      - name: Resolve the reviewed image digest
+        id: image
+        env:
+          IMAGE_TAG: europe-docker.pkg.dev/kyma-project/dev/kyma-companion:${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE_TAG")
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Image digest is invalid." >&2
+            exit 1
+          fi
+          echo "image=${IMAGE_TAG%:*}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
   evaluation:
     uses: kyma-project/kyma-companion/.github/workflows/evaluation-test-reusable.yaml@main
     needs: wait-for-build
     secrets: inherit
     with:
-      IMAGE_NAME: "europe-docker.pkg.dev/kyma-project/dev/kyma-companion:PR-${{ github.event.number }}"
+      IMAGE_NAME: ${{ needs.wait-for-build.outputs.image }}
       TEST_REPO_FULLNAME: ${{ github.event.pull_request.head.repo.full_name }}
-      TEST_REF: ${{ github.event.pull_request.head.ref }}
+      TEST_REF: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.number }}
 
-  # Deploy the HTML report rendered by the reusable evaluation workflow to GitHub Pages.
+  # Deploy only the HTML produced by the reusable workflow's trusted rendering job.
   # This job is intentionally kept in the (non-reusable) caller workflow so the reusable
   # pipeline only produces the artifact and stays deployment-agnostic.
   #
@@ -69,7 +84,7 @@ jobs:
     needs: evaluation
     # Run even if the evaluation job failed so partial reports still get published,
     # but skip when the evaluation was cancelled or never ran.
-    if: ${{ always() && needs.evaluation.result != 'cancelled' && needs.evaluation.result != 'skipped' }}
+    if: ${{ always() && needs.evaluation.result != 'cancelled' && needs.evaluation.result != 'skipped' && needs.evaluation.outputs.report_artifact_id != '' }}
     runs-on: ubuntu-latest
     permissions:
       # peaceiris/actions-gh-pages pushes a commit to the gh-pages branch.
@@ -85,8 +100,9 @@ jobs:
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
-          name: evaluation-report
+          artifact-ids: ${{ needs.evaluation.outputs.report_artifact_id }}
           path: ./report
+          merge-multiple: true
 
       - name: Check report exists
         id: check

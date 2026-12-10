@@ -22,6 +22,8 @@ jobs:
     name: Wait for image build job
     runs-on: ubuntu-latest
     environment: e2e
+    outputs:
+      image: ${{ steps.image.outputs.image }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -49,11 +51,25 @@ jobs:
         run: |
           python ./scripts/python/wait-for-commit-check/run.py
 
+      - name: Resolve the reviewed image digest
+        id: image
+        env:
+          IMAGE_TAG: europe-docker.pkg.dev/kyma-project/dev/kyma-companion-indexer:${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE_TAG")
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Image digest is invalid." >&2
+            exit 1
+          fi
+          echo "image=${IMAGE_TAG%:*}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
   e2e-tests:
     name: Run e2e tests
     uses: kyma-project/kyma-companion/.github/workflows/e2e-tests-doc-indexer-reusable.yaml@main
     needs: wait-for-build
     secrets: inherit
     with:
-      IMAGE_NAME: "europe-docker.pkg.dev/kyma-project/dev/kyma-companion-indexer:PR-${{ github.event.number }}"
+      IMAGE_NAME: ${{ needs.wait-for-build.outputs.image }}
+      CHECKOUT_REF: ${{ github.event.pull_request.base.sha }}
       DOCS_TABLE_NAME: "kc_pr_${{ github.event.number }}_e2e"
