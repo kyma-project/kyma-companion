@@ -7,7 +7,7 @@ from aioresponses import aioresponses
 from kubernetes.client.exceptions import ApiException
 from urllib3 import HTTPResponse
 
-from services.k8s import K8sAuthHeaders, K8sClient
+from services.k8s import MAX_LOGGED_URL_LENGTH, K8sAuthHeaders, K8sClient
 from utils.exceptions import K8sClientError
 
 
@@ -51,6 +51,7 @@ def auth_headers(url="https://api.example.com", **extra):
         ("https://api.example.com", []),
         ("https://api.example.com", [" "]),
         ("https://api.example.com", ["example.com", " "]),
+        ("https://api.example.com.", ["example.com"]),
         ("https://api.example.com.", [" "]),
         ("https://deceptiveexample.com", ["example.com"]),
         ("https://example.com.attacker.invalid", ["example.com"]),
@@ -64,6 +65,25 @@ def auth_headers(url="https://api.example.com", **extra):
         ("https://api.example.com:invalid", ["example.com"]),
         ("https://api.example.com:65536", ["example.com"]),
         ("https://api.example.com:0", ["example.com"]),
+        ("https://api.example.com/?", ["example.com"]),
+        ("https://api.example.com/#", ["example.com"]),
+        ("https://api.example.com?", ["example.com"]),
+        # IPv6 zone ids are interpreted by the resolver but look like a domain suffix to urllib.
+        ("https://[::1%25lo0.example.com]", ["example.com"]),
+        ("https://[::1%25lo0.example.com]:6443/", ["example.com"]),
+        ("https://[fe80::1%25eth0.example.com]", ["example.com"]),
+        ("https://[fd00:ec2::254%25x.example.com]", ["example.com"]),
+        ("https://[::1%lo0.example.com]", ["example.com"]),
+        # IP literals never use domain-suffix matching.
+        ("https://10.0.0.8", ["0.0.8"]),
+        ("https://10.0.0.8", ["0.8"]),
+        ("https://[fd00::8]", ["::8"]),
+        ("https://10.0.0.9", ["10.0.0.8"]),
+        # Non-ASCII input can be parsed differently by urllib and yarl.
+        ("https://evil.com\uff3bx.example.com", ["example.com"]),
+        ("https://api\uff0eexample.com", ["example.com"]),
+        ("https://api.example.com\uff0fpath", ["example.com"]),
+        ("https://api.ex\u0430mple.com", ["example.com"]),
     ],
 )
 def test_construction_rejects_before_side_effects(factory, url, domains, monkeypatch, certificate_io):
@@ -98,18 +118,30 @@ def test_client_fields_cannot_override_server_policy(field, certificate_io):
         ("https://api.example.com:6443/prefix", [" EXAMPLE.COM "]),
         ("https://10.0.0.8:6443", ["10.0.0.8"]),
         ("https://[fd00::8]:6443", ["fd00::8"]),
+        ("https://[FD00:0::8]:6443", ["fd00::8"]),
+        ("HTTPS://API.EXAMPLE.COM", ["example.com"]),
+        ("https://api.example.com.", ["example.com."]),
     ],
 )
 def test_allowed_destinations_construct_and_snapshot_headers(url, domains, monkeypatch, certificate_io):
     """Allowed HTTPS hosts, ports and private endpoints remain usable and cannot be mutated by callers."""
     monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", domains)
     headers = auth_headers(url)
-    with patch("services.k8s.client.api_client.ApiClient") as transport:
-        k8s_client = K8sClient(headers)
-        headers.x_cluster_url = "http://attacker.invalid"
-        assert k8s_client.get_api_server() == url
-        certificate_io[1].assert_called_once()
-        transport.assert_not_called()
+    k8s_client = K8sClient(headers)
+    headers.x_cluster_url = "http://attacker.invalid"
+    assert k8s_client.get_api_server() == url
+    certificate_io[1].assert_called_once()
+
+
+def test_rejection_message_quotes_and_truncates_client_url(certificate_io):
+    """A rejected URL is echoed repr-quoted and length-limited, so it cannot inject log lines."""
+    url = "https://attacker.invalid/\nFORGED LOG LINE" + "a" * 1000
+    with pytest.raises(ValueError, match="is not allowed") as error:
+        K8sClient(auth_headers(url))
+    message = str(error.value)
+    assert "\n" not in message
+    assert "\\n" in message
+    assert len(message) < 2 * MAX_LOGGED_URL_LENGTH
 
 
 @pytest.mark.asyncio

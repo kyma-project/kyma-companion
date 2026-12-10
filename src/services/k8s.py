@@ -2,6 +2,7 @@ import asyncio
 import base64
 import contextlib
 import copy
+import ipaddress
 import os
 import ssl
 import tempfile
@@ -52,6 +53,31 @@ class AuthType(StrEnum):
 
 
 REQUIRED_CLUSTER_URL_SCHEME = "https"
+MAX_LOGGED_URL_LENGTH = 200
+
+
+def _loggable_url(url: str) -> str:
+    """Return a repr-quoted, length-limited URL so client input cannot inject log lines."""
+    return repr(url[:MAX_LOGGED_URL_LENGTH])
+
+
+def _is_ambiguous_url(url: str) -> bool:
+    """Return True for URLs that urllib.parse, yarl and urllib3 could interpret differently."""
+    if any(char.isspace() or char < " " or char == "\x7f" for char in url):
+        return True
+    # Backslashes are treated as path separators by some parsers.
+    # Real cluster URLs are ASCII (IDN hosts are punycode); non-ASCII characters such as
+    # fullwidth brackets are parsed differently by urllib.parse and yarl.
+    # An empty query or fragment is falsy after parsing but still malforms later requests.
+    return "\\" in url or not url.isascii() or "?" in url or "#" in url
+
+
+def _parse_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse an IP literal, returning None when the value is not one."""
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
 
 
 def get_allowed_k8s_domains() -> list[str]:
@@ -60,8 +86,11 @@ def get_allowed_k8s_domains() -> list[str]:
     The allowlist is server-side configuration only. It is read here and never
     stored on K8sAuthHeaders, so client-supplied data cannot change it.
     Entries are normalized (stripped, lowercased) so that a value which passes
-    startup validation also matches at request time.
+    startup validation also matches at request time. Fails closed: a value that is
+    not a list of strings (for example a JSON string) yields an empty allowlist.
     """
+    if not isinstance(ALLOWED_K8S_DOMAINS, list) or not all(isinstance(domain, str) for domain in ALLOWED_K8S_DOMAINS):
+        return []
     return [domain.strip().lower() for domain in ALLOWED_K8S_DOMAINS]
 
 
@@ -86,7 +115,7 @@ class K8sAuthHeaders(BaseModel):
         if urlparse(self.x_cluster_url).scheme.lower() != REQUIRED_CLUSTER_URL_SCHEME:
             raise ValueError("x-cluster-url must use the https scheme.")
         if not self.is_cluster_url_allowed():
-            raise ValueError(f"Cluster URL {self.x_cluster_url} is not allowed.")
+            raise ValueError(f"Cluster URL {_loggable_url(self.x_cluster_url)} is not allowed.")
         if self.x_cluster_certificate_authority_data == "":
             raise ValueError("x-cluster-certificate-authority-data header is required.")
         if self.x_k8s_authorization is None and (
@@ -110,9 +139,7 @@ class K8sAuthHeaders(BaseModel):
         try:
             # Reject ambiguous base URLs before urllib.parse, aiohttp/yarl or urllib3
             # can interpret credentials, control characters or separators differently.
-            if any(char.isspace() or char < " " or char == "\x7f" for char in self.x_cluster_url):
-                return False
-            if "\\" in self.x_cluster_url:
+            if _is_ambiguous_url(self.x_cluster_url):
                 return False
             # parse the URL to get the domain
             parsed_url = urlparse(self.x_cluster_url)
@@ -125,14 +152,22 @@ class K8sAuthHeaders(BaseModel):
                 return False
             if parsed_url.query or parsed_url.fragment or parsed_url.port == 0:
                 return False
+            # "%" in the authority would be read as an IPv6 zone id (or escape) by yarl/getaddrinfo
+            # while urllib sees a harmless-looking domain suffix.
+            if "%" in parsed_url.netloc:
+                return False
 
             domain = parsed_url.hostname
+            host_ip = _parse_ip(domain)
+            if host_ip is not None:
+                # IP literals never use domain-suffix matching; they need an exact allowlist entry.
+                return any(host_ip == _parse_ip(allowed_domain) for allowed_domain in allowed_domains)
             # if hostname ends with any of the allowed domains, return True
             return any(
                 domain.endswith(f".{allowed_domain}") or domain == allowed_domain for allowed_domain in allowed_domains
             )
         except Exception as e:
-            raise ValueError(f"Failed to check if cluster_url: {self.x_cluster_url}  is allowed") from e
+            raise ValueError(f"Failed to check if cluster_url: {_loggable_url(self.x_cluster_url)} is allowed") from e
 
     def get_auth_type(self) -> AuthType:
         """Get the authentication type."""
