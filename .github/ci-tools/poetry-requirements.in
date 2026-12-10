@@ -1,0 +1,11 @@
+# Poetry used by CI (the ONE place the version is chosen).
+#
+# poetry-requirements.txt is generated from this file and holds SHA-256 hashes for Poetry and ALL of
+# its transitive dependencies. CI installs it with `pip install --require-hashes --only-binary=:all:`
+# into a dedicated virtualenv (see .github/scripts/install-poetry.sh).
+#
+# How to bump Poetry (run from this directory, in a throwaway virtualenv with `uv` installed):
+#   1. Edit the version below (keep it equal to the version in the repo's poetry.lock headers).
+#   2. uv pip compile poetry-requirements.in --universal --python-version 3.10 --generate-hashes -o poetry-requirements.txt
+#   3. Review the diff of poetry-requirements.txt and open a PR.
+poetry==2.5.1

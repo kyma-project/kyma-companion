@@ -7,6 +7,9 @@ on:
       - "release-**"
     paths:
       - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/scripts/**"
+      - ".github/ci-tools/**"
 
 jobs:
   actionlint:
@@ -22,3 +25,26 @@ jobs:
 
       - name: Run actionlint
         uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+
+  download-guard:
+    name: Check remote downloads are digest-verified
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: none
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Proves the guard flags curl|bash-style installers, moving branches and latest selectors,
+      # and does not flag the digest-verified pattern.
+      - name: Self-test the guard
+        run: .github/scripts/check-workflow-downloads.sh --self-test
+
+      - name: Check workflows, actions and CI scripts
+        run: .github/scripts/check-workflow-downloads.sh
+
+      # Digest mismatch, missing digest and download failure must fail before the payload runs.
+      - name: Test digest verification helpers
+        run: .github/scripts/tests/test-download-verified.sh

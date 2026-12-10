@@ -12,6 +12,8 @@ on:
       - main
     paths:
       - ".github/actions/**"
+      - ".github/scripts/**"
+      - ".github/ci-tools/**"
 
 permissions: read-all
 
