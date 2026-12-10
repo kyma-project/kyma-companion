@@ -42,6 +42,11 @@ jobs:
       - name: Self-test the guard
         run: .github/scripts/check-workflow-downloads.sh --self-test
 
+      # The guard must fail closed: an unreadable or missing file, a missing or failing awk and
+      # an empty file list must produce an error, never "OK".
+      - name: Test that the guard fails closed
+        run: .github/scripts/tests/test-check-workflow-downloads.sh
+
       - name: Check workflows, actions and CI scripts
         run: .github/scripts/check-workflow-downloads.sh
 
