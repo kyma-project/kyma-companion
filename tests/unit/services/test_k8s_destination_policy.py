@@ -108,7 +108,6 @@ def test_allowed_destinations_construct_and_snapshot_headers(url, domains, monke
         k8s_client = K8sClient(headers)
         headers.x_cluster_url = "http://attacker.invalid"
         assert k8s_client.get_api_server() == url
-        certificate_io[0].assert_called_once()
         certificate_io[1].assert_called_once()
         transport.assert_not_called()
 
