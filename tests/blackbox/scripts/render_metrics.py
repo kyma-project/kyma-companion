@@ -18,8 +18,8 @@ Usage:
     python scripts/render_metrics.py -b baseline.json      # explicit baseline for comparison
     python scripts/render_metrics.py --open                # open in the default browser
 
-The output is fully offline-capable except for the Chart.js, marked.js, and
-DOMPurify CDN script tags.
+The output is fully offline-capable except for the Chart.js CDN script tag.
+Untrusted response text is escaped rather than interpreted as HTML or Markdown.
 """
 
 from __future__ import annotations
@@ -62,9 +62,10 @@ def build_html(report: dict, baseline: dict, *, source_name: str, baseline_name:
     """Build the full HTML dashboard string with the report (and baseline) data embedded inline."""
     data_json = json.dumps(report, default=str)
     baseline_json = json.dumps(baseline or {}, default=str)
-    # Guard against the closing-script-tag injection when embedding JSON in a <script> block.
-    data_json = data_json.replace("</", "<\\/")
-    baseline_json = baseline_json.replace("</", "<\\/")
+    # JSON data must never introduce HTML tags or script/comment parser states.
+    for character, escaped in (("<", r"\u003c"), (">", r"\u003e"), ("&", r"\u0026")):
+        data_json = data_json.replace(character, escaped)
+        baseline_json = baseline_json.replace(character, escaped)
     return _HTML_TEMPLATE.format(
         source_name=_escape(source_name),
         baseline_name=_escape(baseline_name) if baseline_name else "",
@@ -199,14 +200,8 @@ function baseOf(id){ return baseById[id] || null; }
 const PALETTE = ['#4f8cff','#7c5cff','#3fb950','#d29922','#f85149','#22d3ee','#e879f9','#f472b6','#a3e635','#fb923c'];
 const fmt = (n, d=0) => (n===undefined||n===null||isNaN(n)) ? '0' : Number(n).toLocaleString(undefined,{maximumFractionDigits:d});
 const esc = (s) => (s===undefined||s===null) ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function renderMarkdown(text){
-  if (text===undefined||text===null) return '';
-  // Only emit rendered HTML when a sanitizer is available; otherwise fail closed by escaping.
-  if (window.marked && typeof window.marked.parse === 'function'
-      && window.DOMPurify && typeof window.DOMPurify.sanitize === 'function'){
-    try { return window.DOMPurify.sanitize(window.marked.parse(String(text))); }
-    catch(e){ /* fall through */ }
-  }
+function renderResponseText(text){
+  // Evaluation responses are untrusted data; never parse their HTML or Markdown.
   return esc(text);
 }
 
@@ -452,7 +447,7 @@ function renderScenarioDetail(s){
         <span>${fmt(m.llm_call_count)} LLM calls</span>
         <span>${esc(tools)}</span>
       </div>`;
-    if (q.actual_response) block += `<div class="resp md">${renderMarkdown(q.actual_response)}</div>`;
+    if (q.actual_response) block += `<div class="resp">${renderResponseText(q.actual_response)}</div>`;
     const exps = q.expectations || [];
     if (exps.length){
       block += '<div class="exp">' + exps.map(e => {
@@ -551,8 +546,6 @@ _HTML_TEMPLATE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kyma Companion — Evaluation Report</title>
 <script src="{chartjs_src}"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
 <style>{styles}</style>
 </head>
 <body>
