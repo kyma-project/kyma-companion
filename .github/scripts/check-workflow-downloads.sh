@@ -55,8 +55,15 @@ github_dir="$(cd -- "${script_dir}/.." && pwd)"
 # Prints, for each finding, either
 #   "<file>:<line>: [<rule>] <text>"           a violation, or
 #   "ALLOWED <file>:<line>: [<rule>] <text>  (reason: <reason>)"   an exempted finding.
-# Exit status is 0 always.
+# Exit status is the scanner's: 0 when the file was scanned (whether or not there were
+# findings), non-zero when it could not be scanned (unreadable or missing file, awk missing
+# or failing). Callers MUST check it: this function is typically run in "$(...)", and a
+# failure that is not checked would look like "no findings".
 scan_file() {
+  if [[ ! -f "$1" || ! -r "$1" ]]; then
+    echo "check-workflow-downloads: '$1' is not a readable regular file" >&2
+    return 1
+  fi
   awk -v file="$1" '
     BEGIN {
       sq = "\047"
@@ -148,42 +155,68 @@ scan_file() {
   ' "$1"
 }
 
-# Prints violations and exempted ("ALLOWED") findings; returns 1 if there is any violation.
+# Prints violations and exempted ("ALLOWED") findings. Returns 0 when nothing was found, 1 when
+# there is any violation and 2 when any file could not be scanned (fail closed: a file that
+# was not scanned must never count as clean; 2 takes precedence over 1). Do not call this in
+# an "if" or after "||"/"&&" without capturing the status: that disables errexit in here.
 scan_files() {
-  local found=0 out f
+  local found=0 failed=0 out f status
   for f in "$@"; do
-    out="$(scan_file "$f")"
+    if ! out="$(scan_file "$f")"; then
+      printf 'check-workflow-downloads: ERROR: could not scan %s\n' "$f" >&2
+      failed=1
+      continue
+    fi
     if [[ -n "$out" ]]; then
       printf '%s\n' "$out"
-      if grep -qv '^ALLOWED ' <<<"$out"; then
-        found=1
-      fi
+      status=0
+      grep -qv '^ALLOWED ' <<<"$out" || status=$?
+      case "$status" in
+        0) found=1 ;;
+        1) ;; # only ALLOWED lines
+        *)
+          printf 'check-workflow-downloads: ERROR: could not evaluate the findings of %s\n' "$f" >&2
+          failed=1
+          ;;
+      esac
     fi
   done
+  if ((failed)); then
+    return 2
+  fi
   return "$found"
 }
 
+# Prints the files scanned by default. Fails (non-zero) if a search directory cannot be read.
 default_targets() {
-  find "${github_dir}/workflows" "${github_dir}/actions" -type f \( -name '*.yml' -o -name '*.yaml' \)
+  find "${github_dir}/workflows" "${github_dir}/actions" -type f \( -name '*.yml' -o -name '*.yaml' \) || return 1
   # Scripts, except this guard and its tests (which contain the patterns as test data).
   find "${github_dir}/scripts" -type f -name '*.sh' \
-    -not -name 'check-workflow-downloads.sh' -not -path '*/tests/*'
+    -not -name 'check-workflow-downloads.sh' -not -path '*/tests/*' || return 1
 }
 
 # The fixtures below are literal text on purpose: nothing in them may expand.
 # shellcheck disable=SC2016
 self_test() {
-  local dir failures=0 cases=0
+  local dir failures=0 cases=0 scan_out
   dir="$(mktemp -d)"
 
-  violations_of() { scan_file "$1" | grep -v '^ALLOWED ' || true; }
-  allowed_of() { scan_file "$1" | grep '^ALLOWED ' || true; }
+  # scan_fixture <name>: scans the fixture into $scan_out. A scanner failure fails the case
+  # (returns 1) instead of looking like "no findings".
+  scan_fixture() {
+    if ! scan_out="$(scan_file "${dir}/$1")"; then
+      echo "  FAIL scanner error on $1"
+      return 1
+    fi
+  }
 
   # expect_flagged <name> <rule> <content>: a violation of <rule> must be reported.
   expect_flagged() {
     cases=$((cases + 1))
     printf '%s\n' "$3" >"${dir}/$1"
-    if grep -q "\[$2\]" <<<"$(violations_of "${dir}/$1")"; then
+    if ! scan_fixture "$1"; then
+      failures=$((failures + 1))
+    elif grep -q "\[$2\]" <<<"$(grep -v '^ALLOWED ' <<<"$scan_out" || true)"; then
       echo "  ok   flagged  [$2] $1"
     else
       echo "  FAIL not flagged [$2] $1"
@@ -194,10 +227,12 @@ self_test() {
   expect_clean() {
     cases=$((cases + 1))
     printf '%s\n' "$2" >"${dir}/$1"
-    if [[ -z "$(scan_file "${dir}/$1")" ]]; then
+    if ! scan_fixture "$1"; then
+      failures=$((failures + 1))
+    elif [[ -z "$scan_out" ]]; then
       echo "  ok   clean    $1"
     else
-      echo "  FAIL wrongly flagged $1: $(scan_file "${dir}/$1")"
+      echo "  FAIL wrongly flagged $1: ${scan_out}"
       failures=$((failures + 1))
     fi
   }
@@ -205,10 +240,15 @@ self_test() {
   expect_allowed() {
     cases=$((cases + 1))
     printf '%s\n' "$3" >"${dir}/$1"
-    if [[ -z "$(violations_of "${dir}/$1")" ]] && grep -q "^ALLOWED .*\[$2\]" <<<"$(allowed_of "${dir}/$1")"; then
+    if ! scan_fixture "$1"; then
+      failures=$((failures + 1))
+    elif ! grep -q '^ALLOWED ' <<<"$scan_out" || grep -qv '^ALLOWED ' <<<"$scan_out"; then
+      echo "  FAIL not (only) allowed [$2] $1: ${scan_out}"
+      failures=$((failures + 1))
+    elif grep -q "^ALLOWED .*\[$2\]" <<<"$scan_out"; then
       echo "  ok   allowed  [$2] $1"
     else
-      echo "  FAIL not (only) allowed [$2] $1: $(scan_file "${dir}/$1")"
+      echo "  FAIL not (only) allowed [$2] $1: ${scan_out}"
       failures=$((failures + 1))
     fi
   }
@@ -361,19 +401,41 @@ main() {
     self_test
     return
   fi
-  local files=()
+  local files=() targets f status=0
   if [[ $# -gt 0 ]]; then
     files=("$@")
   else
-    while IFS= read -r f; do files+=("$f"); done < <(default_targets)
+    # Capture first: a failing find must abort, not silently shorten the list.
+    if ! targets="$(default_targets)"; then
+      echo "check-workflow-downloads: ERROR: could not list the files to scan" >&2
+      return 1
+    fi
+    while IFS= read -r f; do
+      if [[ -n "$f" ]]; then
+        files+=("$f")
+      fi
+    done <<<"$targets"
   fi
-  if scan_files "${files[@]}"; then
-    echo "check-workflow-downloads: OK (${#files[@]} files scanned)"
-  else
-    echo "check-workflow-downloads: FAILED - remote content must be digest-verified before it is executed." >&2
-    echo "See .github/scripts/check-workflow-downloads.sh for the rules and allowed alternatives." >&2
+  # Scanning nothing is never "OK": it means a wrong location, not a clean repository.
+  if ((${#files[@]} == 0)); then
+    echo "check-workflow-downloads: ERROR: no files to scan" >&2
     return 1
   fi
+  # Capture the status instead of using scan_files as an "if" condition (that would
+  # disable errexit inside it).
+  scan_files "${files[@]}" || status=$?
+  case "$status" in
+    0) echo "check-workflow-downloads: OK (${#files[@]} files scanned)" ;;
+    1)
+      echo "check-workflow-downloads: FAILED - remote content must be digest-verified before it is executed." >&2
+      echo "See .github/scripts/check-workflow-downloads.sh for the rules and allowed alternatives." >&2
+      return 1
+      ;;
+    *)
+      echo "check-workflow-downloads: FAILED - some files could not be scanned, so the result cannot be trusted." >&2
+      return 1
+      ;;
+  esac
 }
 
 main "$@"
