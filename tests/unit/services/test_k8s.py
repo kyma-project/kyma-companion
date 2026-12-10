@@ -301,7 +301,7 @@ class TestK8sAuthHeaders:
                     x_client_certificate_data="abc",
                     x_client_key_data=None,
                 ),
-                "Cluster URL https://api.custom.com is not allowed.",
+                "Cluster URL 'https://api.custom.com' is not allowed.",
             ),
             (
                 "http scheme is rejected even for an allowed domain",
@@ -3057,3 +3057,35 @@ class TestGetAllowedK8sDomains:
 
         # when / then
         assert headers.is_cluster_url_allowed() is True
+
+    @pytest.mark.parametrize(
+        "configured",
+        [
+            "kyma.ondemand.com",
+            '["kyma.ondemand.com"]',
+            ("kyma.ondemand.com",),
+            {"kyma.ondemand.com": True},
+            None,
+            ["kyma.ondemand.com", 1],
+            ["kyma.ondemand.com", None],
+            [["kyma.ondemand.com"]],
+        ],
+    )
+    def test_malformed_configuration_fails_closed(self, monkeypatch, configured):
+        # given: a value that is not a list of strings (for example a JSON string)
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", configured)
+
+        # when / then: no usable allowlist is exposed, so startup validation and requests both fail closed
+        assert get_allowed_k8s_domains() == []
+
+    def test_string_configuration_does_not_allow_arbitrary_hosts(self, monkeypatch):
+        # given: a JSON string would otherwise be iterated into one-character entries
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", "kyma.ondemand.com")
+        headers = K8sAuthHeaders(
+            x_cluster_url="https://metadata.c",
+            x_cluster_certificate_authority_data="dGVzdA==",
+            x_k8s_authorization="token",
+        )
+
+        # when / then
+        assert headers.is_cluster_url_allowed() is False

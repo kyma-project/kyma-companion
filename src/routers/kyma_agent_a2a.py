@@ -10,6 +10,7 @@ Exposed routes (relative to the mount point /api/agent/kyma):
 """
 
 from typing import Any, cast
+from urllib.parse import urlparse
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
@@ -47,6 +48,17 @@ from utils.logging import get_logger
 from utils.utils import create_session_id
 
 logger = get_logger(__name__)
+
+
+def _get_cluster_id(api_server: str) -> str:
+    """Derive the usage-tracking cluster id from the API server URL.
+
+    Uses the second DNS label of the host (for example ``c-1234`` for ``api.c-1234.kyma.ondemand.com``).
+    A host with fewer than two labels (for example ``localhost``) is used as is instead of failing.
+    """
+    host = urlparse(api_server).hostname or api_server
+    labels = host.split(".")
+    return labels[1] if len(labels) > 1 else host
 
 
 def _build_human_content(query: str, ui_context: UINavigationContext) -> str:
@@ -117,6 +129,13 @@ class KymaAgentExecutor(AgentExecutor):
                 x_target_cluster_encrypted=str(metadata.get("x-target-cluster-encrypted", "")),
                 encryption_cache=encryption_cache,
             )
+            try:
+                # Same client-error mapping as the REST path. K8sClient validates again on
+                # construction, so this call only decides how a rejection is reported.
+                k8s_auth_headers.validate_headers()
+            except ValueError as exc:
+                logger.warning(f"Rejected A2A cluster credentials: {exc}")
+                raise InvalidParamsError(message=str(exc)) from exc
             data_sanitizer = DataSanitizer(config.sanitization_config)
             k8s_client = K8sClient(k8s_auth_headers=k8s_auth_headers, data_sanitizer=data_sanitizer)
 
@@ -131,7 +150,7 @@ class KymaAgentExecutor(AgentExecutor):
                 namespace=str(metadata.get("namespace", "")),
             )
 
-            cluster_id = k8s_client.get_api_server().split(".")[1]
+            cluster_id = _get_cluster_id(k8s_client.get_api_server())
             usage_memory = AsyncRedisSaver(redis_conn.get_connection())
             request_metrics = RequestMetricsCallback()
             callbacks: list[BaseCallbackHandler] = [
@@ -170,7 +189,7 @@ class KymaAgentExecutor(AgentExecutor):
         except K8sClientError as exc:
             logger.error(f"K8s error in A2A Kyma executor: {exc.message}")
             raise InternalError(message=exc.message) from exc
-        except InternalError:
+        except (InvalidParamsError, InternalError):
             raise
         except Exception as exc:
             logger.exception("Unexpected error in A2A Kyma executor")
