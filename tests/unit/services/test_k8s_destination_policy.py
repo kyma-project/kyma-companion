@@ -7,7 +7,7 @@ from aioresponses import aioresponses
 from kubernetes.client.exceptions import ApiException
 from urllib3 import HTTPResponse
 
-from services.k8s import MAX_LOGGED_URL_LENGTH, K8sAuthHeaders, K8sClient
+from services.k8s import MAX_LOGGED_URL_LENGTH, TRUNCATED_MARKER, K8sAuthHeaders, K8sClient, _loggable_url
 from utils.exceptions import K8sClientError
 
 
@@ -142,6 +142,15 @@ def test_rejection_message_quotes_and_truncates_client_url(certificate_io):
     assert "\n" not in message
     assert "\\n" in message
     assert len(message) < 2 * MAX_LOGGED_URL_LENGTH
+    assert TRUNCATED_MARKER in message
+
+
+@pytest.mark.parametrize("length, truncated", [(MAX_LOGGED_URL_LENGTH, False), (MAX_LOGGED_URL_LENGTH + 1, True)])
+def test_truncation_marker_only_when_url_is_cut(length, truncated):
+    """A URL of exactly the limit is not marked; one character more is."""
+    url = "https://attacker.invalid/" + "a" * (length - len("https://attacker.invalid/"))
+    assert len(url) == length
+    assert _loggable_url(url).endswith(TRUNCATED_MARKER) is truncated
 
 
 @pytest.mark.asyncio

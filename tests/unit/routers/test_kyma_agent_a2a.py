@@ -20,11 +20,18 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from agents.kyma.react_agent import UINavigationContext
-from routers.kyma_agent_a2a import KymaAgentExecutor, _build_human_content, build_kyma_a2a_app
+from routers.kyma_agent_a2a import KymaAgentExecutor, _build_human_content, _get_cluster_id, build_kyma_a2a_app
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _fake_k8s_client() -> MagicMock:
+    """Return a mocked K8sClient whose API server URL is parseable, as a real client's would be."""
+    client = MagicMock()
+    client.get_api_server.return_value = "https://api.c-1234.kyma.example.com"
+    return client
 
 
 def _make_request_context(
@@ -146,11 +153,12 @@ class TestKymaAgentExecutorExecute:
             patch("routers.kyma_agent_a2a.load_conversation_history", new_callable=AsyncMock) as history,
         ):
             encryption.return_value.decrypt = AsyncMock(return_value=payload)
-            with pytest.raises(InternalError) as error:
+            with pytest.raises(InvalidParamsError) as error:
                 await executor.execute(ctx, event_queue)
-            # Keep the A2A error convention while the cause proves policy rejection (not e.g. a base64 error).
+            # Same client-error mapping as the REST path (422); the cause proves it was a policy rejection.
             assert isinstance(error.value.__cause__, ValueError)
             assert expected_message in str(error.value.__cause__)
+            assert expected_message in str(error.value)
             for side_effect in (files, tls, transport, session, agent, history):
                 side_effect.assert_not_called()
 
@@ -161,6 +169,8 @@ class TestKymaAgentExecutorExecute:
             ("https://api.example.com", ["example.com"]),
             ("HTTPS://API.EXAMPLE.COM", ["example.com"]),
             ("https://api.example.com.", ["example.com."]),
+            # A single-label host has no second DNS label for the cluster id and must not raise IndexError.
+            ("https://localhost", ["localhost"]),
         ],
     )
     async def test_decrypted_allowed_destination_reaches_agent(
@@ -272,7 +282,7 @@ class TestKymaAgentExecutorExecute:
             mock_enc_cls.return_value = MagicMock()
             mock_headers.return_value = MagicMock()
             mock_sanitizer_cls.return_value = MagicMock()
-            mock_k8s_cls.return_value = MagicMock()
+            mock_k8s_cls.return_value = _fake_k8s_client()
             mock_models_cls.return_value = MagicMock(models={})
             mock_search_registry_cls.return_value = MagicMock(tool=MagicMock())
             mock_load.return_value = []
@@ -372,7 +382,7 @@ class TestKymaAgentExecutorExecute:
                 "routers.kyma_agent_a2a.get_k8s_auth_headers_from_encrypted_payload", new_callable=AsyncMock
             ) as mock_headers,
             patch("routers.kyma_agent_a2a.DataSanitizer"),
-            patch("routers.kyma_agent_a2a.K8sClient"),
+            patch("routers.kyma_agent_a2a.K8sClient", return_value=_fake_k8s_client()),
             patch("routers.kyma_agent_a2a._ModelsRegistry") as mock_models_cls,
             patch("routers.kyma_agent_a2a._SearchToolRegistry") as mock_search_registry_cls,
             patch("routers.kyma_agent_a2a.KymaReActAgent") as mock_agent_cls,
@@ -417,7 +427,7 @@ class TestKymaAgentExecutorExecute:
                 "routers.kyma_agent_a2a.get_k8s_auth_headers_from_encrypted_payload", new_callable=AsyncMock
             ) as mock_headers,
             patch("routers.kyma_agent_a2a.DataSanitizer"),
-            patch("routers.kyma_agent_a2a.K8sClient"),
+            patch("routers.kyma_agent_a2a.K8sClient", return_value=_fake_k8s_client()),
             patch("routers.kyma_agent_a2a._ModelsRegistry") as mock_models_cls,
             patch("routers.kyma_agent_a2a._SearchToolRegistry") as mock_search_registry_cls,
             patch("routers.kyma_agent_a2a.KymaReActAgent") as mock_agent_cls,
@@ -499,3 +509,20 @@ class TestBuildKymaA2aApp:
         data = response.json()
         assert data.get("version") == "1.0.0"
         assert "capabilities" in data
+
+
+@pytest.mark.parametrize(
+    "api_server, expected",
+    [
+        ("https://api.c-1234.kyma.ondemand.com", "c-1234"),
+        ("https://api.example.com:6443/prefix", "example"),
+        ("https://example.com", "com"),
+        ("https://10.0.0.8:6443", "0"),
+        # Hosts with fewer than two labels must not raise IndexError.
+        ("https://localhost", "localhost"),
+        ("https://localhost:6443", "localhost"),
+    ],
+)
+def test_get_cluster_id(api_server, expected):
+    """The cluster id is the second host label, or the whole host when there is only one label."""
+    assert _get_cluster_id(api_server) == expected

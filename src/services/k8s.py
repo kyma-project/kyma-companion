@@ -54,11 +54,18 @@ class AuthType(StrEnum):
 
 REQUIRED_CLUSTER_URL_SCHEME = "https"
 MAX_LOGGED_URL_LENGTH = 200
+TRUNCATED_MARKER = "...[TRUNCATED]"
 
 
 def _loggable_url(url: str) -> str:
-    """Return a repr-quoted, length-limited URL so client input cannot inject log lines."""
-    return repr(url[:MAX_LOGGED_URL_LENGTH])
+    """Return a repr-quoted, length-limited URL so client input cannot inject log lines.
+
+    A URL longer than MAX_LOGGED_URL_LENGTH is cut and followed by a marker outside the quotes,
+    so a truncated URL can be told apart from one that is exactly that long.
+    """
+    if len(url) > MAX_LOGGED_URL_LENGTH:
+        return f"{url[:MAX_LOGGED_URL_LENGTH]!r}{TRUNCATED_MARKER}"
+    return repr(url)
 
 
 def _is_ambiguous_url(url: str) -> bool:
