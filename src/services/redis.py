@@ -10,6 +10,7 @@ from utils.settings import (
     REDIS_PASSWORD,
     REDIS_PORT,
     REDIS_SSL_ENABLED,
+    REDIS_USER,
 )
 from utils.singleton_meta import SingletonMeta
 
@@ -82,6 +83,7 @@ def _get_redis_connection() -> AsyncRedis:
         host=str(REDIS_HOST),
         port=REDIS_PORT,
         db=REDIS_DB_NUMBER,
+        username=str(REDIS_USER) if REDIS_USER else None,
         password=str(REDIS_PASSWORD),
         ssl=REDIS_SSL_ENABLED,
         ssl_ca_certs="/etc/secret/ca.crt" if REDIS_SSL_ENABLED else None,
