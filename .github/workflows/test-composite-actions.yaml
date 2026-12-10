@@ -1,7 +1,10 @@
 # This workflow tests the composite actions defined in .github/actions/.
-# It is the only workflow that calls actions via path (./.github/actions/...)
-# rather than @main, so that changes to the actions can be verified on a
-# branch before they are merged and become available via the @main reference.
+# It calls them via path (./.github/actions/...) so that changes to the actions
+# are verified on the PR branch before they are merged and become available via
+# the @main reference. It runs on pull_request only (no secrets, no
+# pull_request_target). Other pull_request workflows also use the path form,
+# but every pull_request_target workflow must use @main so that the action and
+# its pins come from the base repository, never from the PR checkout.
 # Trigger: any change to a composite action under .github/actions/.
 
 name: "Test composite actions"

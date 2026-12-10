@@ -98,7 +98,12 @@ jobs:
 
       - name: KIM CRD Setup - Install Runtime CRD
         run: |
-          kubectl apply -f https://raw.githubusercontent.com/kyma-project/kyma-infrastructure-manager/refs/heads/main/config/crd/bases/infrastructuremanager.kyma-project.io_runtimes.yaml # ci-guard-allow: data-only CRD manifest, not an executable
+          # Pinned to an immutable commit: kubectl applies every object the URL serves.
+          # To bump: take the latest commit that touched this file, i.e.
+          #   gh api "repos/kyma-project/kyma-infrastructure-manager/commits?path=config/crd/bases/infrastructuremanager.kyma-project.io_runtimes.yaml&per_page=1" --jq '.[0].sha'
+          # review the diff against the pinned commit, and replace the SHA below.
+          # Currently pinned: 06e5dc991a382d1ff4f3189371a427d177869427
+          kubectl apply -f https://raw.githubusercontent.com/kyma-project/kyma-infrastructure-manager/06e5dc991a382d1ff4f3189371a427d177869427/config/crd/bases/infrastructuremanager.kyma-project.io_runtimes.yaml
 
       - name: KIM CRD Setup - Create kcp-system namespace and apply test Runtime CRs
         run: |

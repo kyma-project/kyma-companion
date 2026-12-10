@@ -68,7 +68,8 @@ cleanup() { rm -rf -- "$tmp_dir"; }
 trap cleanup EXIT
 
 payload="${tmp_dir}/payload"
-if ! curl --fail --silent --show-error --location \
+# -q must be the first argument: it makes curl ignore any ~/.curlrc on the runner.
+if ! curl -q --fail --silent --show-error --location \
   --proto "${CI_DOWNLOAD_ALLOWED_PROTOCOLS:-=https}" --proto-redir "=https" --tlsv1.2 \
   --retry 3 --retry-connrefused --connect-timeout 20 --max-time 300 \
   --output "$payload" -- "$url"; then

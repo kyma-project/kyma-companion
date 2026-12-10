@@ -53,4 +53,6 @@ expected="$(sed -n 's/^poetry==\([0-9][0-9.]*\).*/\1/p' "$requirements" | head -
 # Safe to execute now: everything installed matched a committed hash.
 reported="$("${venv_dir}/bin/poetry" --version)"
 echo "install-poetry: ${reported}"
-[[ "$reported" == *"${expected}"* ]] || die "expected Poetry ${expected}, got: ${reported}"
+# Exact comparison of the version token ("Poetry (version X.Y.Z)"), not a substring match.
+reported_version="$(printf '%s\n' "$reported" | sed -n 's/^Poetry (version \([^)]*\))$/\1/p')"
+[[ "$reported_version" == "$expected" ]] || die "expected Poetry ${expected}, got: ${reported}"
