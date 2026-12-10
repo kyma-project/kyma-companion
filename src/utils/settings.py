@@ -134,6 +134,9 @@ TOKEN_USAGE_RESET_INTERVAL = config("TOKEN_USAGE_RESET_INTERVAL", 86400, cast=in
 K8S_API_PAGINATION_LIMIT = config("K8S_API_PAGINATION_LIMIT", 40, cast=int)
 
 K8S_API_PAGINATION_MAX_PAGE = config("K8S_API_PAGINATION_MAX_PAGE", 1, cast=int)
+K8S_API_RESPONSE_MAX_BYTES = config("K8S_API_RESPONSE_MAX_BYTES", default=10 * 1024 * 1024, cast=int)
+K8S_API_ERROR_MAX_BYTES = config("K8S_API_ERROR_MAX_BYTES", default=64 * 1024, cast=int)
+K8S_API_REQUEST_TIMEOUT_SECONDS = config("K8S_API_REQUEST_TIMEOUT_SECONDS", default=30, cast=float)
 
 TOTAL_CHUNKS_LIMIT = config("TOTAL_CHUNKS_LIMIT", 2, cast=int)  # Limit the number of allowed chunking of tool response
 

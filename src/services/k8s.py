@@ -2,6 +2,7 @@ import asyncio
 import base64
 import contextlib
 import copy
+import json
 import os
 import ssl
 import tempfile
@@ -32,14 +33,44 @@ from utils import logging
 from utils.exceptions import K8sClientError, NoLogsAvailableError, parse_k8s_error_response
 from utils.settings import (
     ALLOWED_K8S_DOMAINS,
+    K8S_API_ERROR_MAX_BYTES,
     K8S_API_PAGINATION_LIMIT,
     K8S_API_PAGINATION_MAX_PAGE,
+    K8S_API_REQUEST_TIMEOUT_SECONDS,
+    K8S_API_RESPONSE_MAX_BYTES,
 )
 
 logger = logging.get_logger(__name__)
 
 GROUP_VERSION_SEPARATOR = "/"
 GROUP_VERSION_PARTS_COUNT = 2
+RESPONSE_READ_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_bounded_response(response: aiohttp.ClientResponse, max_bytes: int, uri: str) -> bytes:
+    """Read identity-encoded response bytes without buffering beyond the configured limit."""
+    if response.headers.get("Content-Encoding", "identity").lower() not in {"", "identity"}:
+        raise K8sClientError(
+            message="Kubernetes API returned an unexpected compressed response.",
+            status_code=HTTPStatus.BAD_GATEWAY,
+            uri=uri,
+        )
+    if max_bytes <= 0:
+        raise K8sClientError(
+            message="Kubernetes API response byte budget exhausted. Refine the request.",
+            status_code=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+            uri=uri,
+        )
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(RESPONSE_READ_CHUNK_BYTES):
+        if len(body) + len(chunk) > max_bytes:
+            raise K8sClientError(
+                message="Kubernetes API response exceeded the byte limit. Refine the request.",
+                status_code=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                uri=uri,
+            )
+        body.extend(chunk)
+    return bytes(body)
 
 
 class AuthType(StrEnum):
@@ -369,12 +400,18 @@ class K8sClient:
 
     async def _paginated_api_request(self, base_url: str) -> dict | list[dict]:
         """Pagination support for the api request."""
-        async with aiohttp.ClientSession(headers=self._get_auth_headers()) as session:
+        async with (
+            asyncio.timeout(K8S_API_REQUEST_TIMEOUT_SECONDS),
+            aiohttp.ClientSession(
+                headers={**self._get_auth_headers(), "Accept-Encoding": "identity"}, auto_decompress=False
+            ) as session,
+        ):
             # Initialize variables for pagination
             page_count = 0
             all_items: list[dict] = []
             continue_token = ""
             response_kind: str | None = None
+            remaining_bytes = K8S_API_RESPONSE_MAX_BYTES
 
             # loop until all items are fetched or continue token is empty.
             while True:
@@ -394,7 +431,8 @@ class K8sClient:
                 async with session.get(url=next_url, ssl=self.client_ssl_context) as response:
                     # Check if the response status is not OK.
                     if response.status != HTTPStatus.OK:
-                        error_text = await response.text()
+                        error_body = await _read_bounded_response(response, K8S_API_ERROR_MAX_BYTES, base_url)
+                        error_text = error_body.decode("utf-8", errors="replace")
                         error_message = parse_k8s_error_response(error_text)
                         raise K8sClientError(
                             message=f"Failed to execute GET request to the Kubernetes API. Error: {error_message}",
@@ -402,7 +440,9 @@ class K8sClient:
                             uri=base_url,
                         )
 
-                    result: dict[str, Any] = await response.json()
+                    body = await _read_bounded_response(response, remaining_bytes, base_url)
+                    remaining_bytes -= len(body)
+                    result: dict[str, Any] = json.loads(body)
                     if "items" not in result:
                         return all_items if len(all_items) else result
 
@@ -979,16 +1019,18 @@ class K8sClient:
             uri += "&previous=true"
 
         async with (
-            aiohttp.ClientSession() as session,
+            asyncio.timeout(K8S_API_REQUEST_TIMEOUT_SECONDS),
+            aiohttp.ClientSession(auto_decompress=False) as session,
             session.get(
                 f"{self.get_api_server()}/{uri.lstrip('/')}",
-                headers=self._get_auth_headers(),
+                headers={**self._get_auth_headers(), "Accept-Encoding": "identity"},
                 ssl=self.client_ssl_context,
             ) as response,
         ):
             # Check if the response status is not OK.
             if response.status != HTTPStatus.OK:
-                error_text = await response.text()
+                error_body = await _read_bounded_response(response, K8S_API_ERROR_MAX_BYTES, uri)
+                error_text = error_body.decode("utf-8", errors="replace")
                 error_message = parse_k8s_error_response(error_text)
                 raise K8sClientError(
                     message=f"Failed to fetch logs for pod {name} in namespace {namespace} "
@@ -997,11 +1039,10 @@ class K8sClient:
                     uri=uri,
                 )
 
-            logs = []
-            async for line_bytes in response.content:
-                # Decode each line (assuming utf-8 encoding)
-                line = line_bytes.decode("utf-8").strip()
-                logs.append(line)
+            body = await _read_bounded_response(response, K8S_API_RESPONSE_MAX_BYTES, uri)
+            logs = [line.decode("utf-8").strip() for line in body.split(b"\n")] if body else []
+            if body.endswith(b"\n"):
+                logs.pop()
 
             if self.data_sanitizer:
                 return self.data_sanitizer.sanitize(logs)  # type: ignore
