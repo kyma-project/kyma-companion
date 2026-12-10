@@ -22,8 +22,6 @@ src/                        # Application source
     memory/                 # Redis-backed LLM usage tracking (token usage per cluster)
   routers/                  # FastAPI route handlers
     kyma_agent_a2a.py       # A2A protocol endpoint for the Kyma agent
-    k8s_tools_api.py        # REST endpoints for K8s tools
-    kyma_tools_api.py       # REST endpoints for Kyma tools
   services/                 # Kubernetes, HANA, Redis, Langfuse, encryption integrations
   rag/                      # RAG retriever and reranker
   utils/                    # Logging, config, model factory
@@ -103,9 +101,7 @@ A2A Client (e.g. Busola UI)
 - `AsyncRedisSaver` stores conversation history (list of messages) and tracks LLM token usage per cluster
 - No longer a LangGraph checkpoint saver
 
-**Tools also accessible as REST** (`/api/tools/k8s/*`, `/api/tools/kyma/*`):
-- K8s: `POST /query`, `POST /pods/logs`, `POST /overview`
-- Kyma: `POST /query`, `POST /resource-version`, `POST /search`
+The tools are only reachable through the agent over A2A; the former REST endpoints (`/api/tools/k8s/*`, `/api/tools/kyma/*`) were removed because they had no consumers.
 
 ## Adding or Modifying the Agent
 
