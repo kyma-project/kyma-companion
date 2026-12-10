@@ -5,7 +5,7 @@ import sys
 from enum import StrEnum
 from pathlib import Path
 
-from decouple import config
+from decouple import config, strtobool
 
 
 class RetrievalMode(StrEnum):
@@ -14,6 +14,15 @@ class RetrievalMode(StrEnum):
     RERANKER = "reranker"  # Query rewrite -> multi-query retrieval -> LLM reranking.
     VECTOR = "vector"  # Single embedding similarity search; no query rewrite, no reranking.
     FUSION = "fusion"  # Query rewrite -> multi-query retrieval -> Reciprocal Rank Fusion; no LLM reranking (default).
+
+
+def _parse_bool(value: object) -> bool:
+    """Parse a boolean setting, ignoring surrounding whitespace; an empty value means False.
+
+    Raises ValueError for anything that is not a recognised boolean spelling.
+    """
+    text = str(value).strip()
+    return False if text == "" else strtobool(text)
 
 
 def load_env_from_json() -> Path:
@@ -83,22 +92,22 @@ MAIN_EMBEDDING_MODEL_NAME = config("MAIN_EMBEDDING_MODEL_NAME", default="text-em
 LLM_REQUEST_TIMEOUT_SECONDS = config("LLM_REQUEST_TIMEOUT_SECONDS", default=120, cast=int)
 
 # Redis
-# A Redis URL has the format "redis://<username>:<password>@<host>:<port>/<db_number>
+# The service connects with the separate REDIS_* settings below; it does not read a REDIS_URL.
 REDIS_HOST = config("REDIS_HOST", default="localhost")
 REDIS_PORT = config("REDIS_PORT", default=6379, cast=int)
-REDIS_USER = config("REDIS_USER", default="")  # optional
+REDIS_USER = config("REDIS_USER", default="").strip()  # optional named ACL user; surrounding whitespace is ignored
 REDIS_PASSWORD = config("REDIS_PASSWORD", default="")  # optional
 REDIS_DB_NUMBER = config("REDIS_DB_NUMBER", default=0, cast=int)  # optional
-user_part = f"{REDIS_USER}" if REDIS_USER else ""
-auth_part = f"{user_part}:{REDIS_PASSWORD}@" if REDIS_USER or REDIS_PASSWORD else ""
-REDIS_URL = f"redis://{auth_part}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB_NUMBER}"
+# Parsed as a boolean after trimming surrounding whitespace. Accepted values (case-insensitive): enabled by
+# "true", "t", "yes", "y", "on", "1"; disabled by "false", "f", "no", "n", "off", "0" or an empty value.
+# Anything else raises ValueError at startup instead of silently enabling or disabling TLS.
+REDIS_SSL_ENABLED = config("REDIS_SSL_ENABLED", default="false", cast=_parse_bool)
 REDIS_TTL = config("REDIS_TTL", default=43200, cast=int)  # Default 12 Hours
 KYMA_AGENT_CONVERSATION_TTL = config("KYMA_AGENT_CONVERSATION_TTL", default=604800, cast=int)  # Default 7 Days
 KYMA_AGENT_CONVERSATION_PREFIX = config("KYMA_AGENT_CONVERSATION_PREFIX", default="kyma_agent_conversation:")
 KYMA_AGENT_CONVERSATION_INSTANCE_PREFIX = config(
     "KYMA_AGENT_CONVERSATION_INSTANCE_PREFIX", default="kyma_agent_conversation_instance:"
 )
-REDIS_SSL_ENABLED = config("REDIS_SSL_ENABLED", default=False)
 
 # RAG
 RAG_RELEVANCY_SCORE_THRESHOLD = config("RAG_RELEVANCY_SCORE_THRESHOLD", default=0.5, cast=float)
