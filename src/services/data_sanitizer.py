@@ -216,11 +216,15 @@ class DataSanitizer(metaclass=SingletonMeta):
 
     def _sanitize_raw_string_data(self, raw_text: str, replacement_text: str = "{{REDACTED}}") -> str:
         """Sanitize raw string data by replacing PII and credentials."""
+        # Handle quoted and space-separated shell values before credential regexes
+        # can partially replace their flag names or split a quoted value.
+        sensitive_names = (self.config.sensitive_env_vars or []) + (self.config.sensitive_field_names or [])
+        raw_text = self._sanitize_shell_arguments(raw_text, sensitive_names)
         # First pass: PII patterns (email, SSN, credit card, phone, postcode, Twitter)
         sanitized_text = redact_pii(raw_text)
 
         # Second pass: credential patterns (passwords, API keys, tokens, etc.)
-        for pattern in self.config.regex_patterns:
+        for pattern in self.config.regex_patterns or []:
             sanitized_text = re.sub(pattern, replacement_text, sanitized_text, flags=re.IGNORECASE)
 
         return sanitized_text
@@ -230,7 +234,7 @@ class DataSanitizer(metaclass=SingletonMeta):
         if not isinstance(obj, dict):
             return obj
 
-        cleaned_obj = self._clean_personal_information(obj)
+        cleaned_obj = self._sanitize_string_values(obj)
 
         # Create a copy to avoid modifying the original
         obj = cleaned_obj.copy()
@@ -264,30 +268,81 @@ class DataSanitizer(metaclass=SingletonMeta):
         return obj
 
     def _sanitize_workload(self, obj: dict) -> dict:
-        """Sanitize a workload object (Deployment, Pod, StatefulSet, DaemonSet)."""
-        try:
-            # First remove last-applied-configuration
-            obj = self._remove_last_applied_configuration(obj)
-            # Then remove managedFields in metadata if exists
-            obj = self._remove_managed_fields_in_metadata(obj)
+        """Sanitize containers in Pods and nested workload templates, including CronJobs."""
+        obj = self._remove_last_applied_configuration(obj)
+        obj = self._remove_managed_fields_in_metadata(obj)
+        self._sanitize_workload_fields(obj)
+        return obj
 
-            # Handle template-based resources (Deployment, StatefulSet, DaemonSet)
-            if "spec" in obj and "template" in obj["spec"]:
-                containers = obj["spec"]["template"]["spec"]["containers"]
-            # Handle Pods
-            elif "spec" in obj and "containers" in obj["spec"]:
-                containers = obj["spec"]["containers"]
-            else:
-                return obj
+    def _sanitize_workload_fields(self, value: Any) -> None:
+        """Walk workload templates without redacting Kubernetes secret references."""
+        if isinstance(value, list):
+            for item in value:
+                self._sanitize_workload_fields(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key in ("containers", "initContainers", "ephemeralContainers") and isinstance(item, list):
+                    for container in item:
+                        if isinstance(container, dict):
+                            self._sanitize_container(container)
+                else:
+                    self._sanitize_workload_fields(item)
 
-            # Process each container
-            for container in containers:
-                if "env" in container:
-                    container["env"] = self._filter_env_vars(container["env"])
+    def _sanitize_container(self, container: dict) -> None:
+        """Redact sensitive environment values and credential-bearing command arguments."""
+        if isinstance(container.get("env"), list):
+            container["env"] = self._filter_env_vars(container["env"])
+        argument_fields = []
+        arguments = []
+        for key in ("command", "args"):
+            if isinstance(container.get(key), list):
+                argument_fields.append((key, len(container[key])))
+                arguments.extend(container[key])
+        sanitized = self._sanitize_arguments(arguments)
+        offset = 0
+        for key, length in argument_fields:
+            container[key] = sanitized[offset : offset + length]
+            offset += length
 
-            return obj
-        except KeyError:
-            return obj
+    def _sanitize_arguments(self, arguments: list) -> list:
+        """Redact named credential assignments and separate flag/value arguments."""
+        result = arguments.copy()
+        sensitive_names = (self.config.sensitive_env_vars or []) + (self.config.sensitive_field_names or [])
+        redact_next = False
+        for index, argument in enumerate(arguments):
+            if redact_next:
+                result[index] = REDACTED_VALUE
+                redact_next = False
+            elif isinstance(argument, str):
+                result[index] = self._sanitize_shell_arguments(argument, sensitive_names)
+                name, separator, _ = argument.partition("=")
+                normalized_name = name.lstrip("-").replace("-", "_").lower()
+                if any(sensitive.lower() in normalized_name for sensitive in sensitive_names):
+                    if separator and re.fullmatch(r"--?[\w-]+|[A-Za-z_]\w*", name):
+                        result[index] = name + "=" + REDACTED_VALUE
+                    elif not separator and re.fullmatch(r"--?[\w-]+", argument):
+                        redact_next = True
+        return result
+
+    @staticmethod
+    def _sanitize_shell_arguments(argument: str, sensitive_names: list[str]) -> str:
+        """Redact credential flag values embedded in shell command strings."""
+        if not sensitive_names:
+            return argument
+        pieces: list[str] = []
+        offset = 0
+        value_pattern = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s;|&]+")
+        for match in re.finditer(r"(?<![\w-])--?[\w-]+(?:[ \t]+|=)", argument):
+            if match.start() < offset:
+                continue
+            name = match.group().strip().rstrip("=").lstrip("-").replace("-", "_").lower()
+            if any(sensitive.lower() in name for sensitive in sensitive_names):
+                value = value_pattern.match(argument, match.end())
+                if value:
+                    pieces.extend((argument[offset : match.end()], REDACTED_VALUE))
+                    offset = value.end()
+        pieces.append(argument[offset:])
+        return "".join(pieces)
 
     def _filter_env_vars(self, env_vars: list[dict]) -> list[dict]:
         """Filter out sensitive environment variables."""
@@ -296,7 +351,7 @@ class DataSanitizer(metaclass=SingletonMeta):
             # Skip if the variable name contains any sensitive keywords
             if any(
                 sensitive_key.lower() in env_var.get("name", "").lower()
-                for sensitive_key in self.config.sensitive_env_vars
+                for sensitive_key in self.config.sensitive_env_vars or []
             ):
                 # Replace the value with a placeholder
                 env_var = env_var.copy()
@@ -325,24 +380,35 @@ class DataSanitizer(metaclass=SingletonMeta):
             elif isinstance(value, dict):
                 result[key] = self._sanitize_dict(value)
             elif isinstance(value, list):
-                result[key] = [(self._sanitize_dict(item) if isinstance(item, dict) else item) for item in value]
+                result[key] = self._sanitize_list(value)
             else:
                 result[key] = value
 
         return result
 
-    def _clean_personal_information(self, data: dict) -> dict:
-        """Recursively redact PII from string values in a dict."""
-        return cast(dict, self._redact_pii_in_value(data))
+    def _sanitize_list(self, values: list) -> list:
+        """Sanitize dictionary fields inside arbitrarily nested lists."""
+        return [
+            self._sanitize_dict(value)
+            if isinstance(value, dict)
+            else self._sanitize_list(value)
+            if isinstance(value, list)
+            else value
+            for value in values
+        ]
 
-    def _redact_pii_in_value(self, value: Any) -> Any:
-        """Recursively walk a value and apply redact_pii to any strings."""
+    def _sanitize_string_values(self, data: dict) -> dict:
+        """Recursively redact PII and configured credential patterns in string values."""
+        return cast(dict, self._sanitize_strings_in_value(data))
+
+    def _sanitize_strings_in_value(self, value: Any) -> Any:
+        """Apply the same string policy to raw text and structured string leaves."""
         if isinstance(value, str):
-            return redact_pii(value)
+            return self._sanitize_raw_string_data(value)
         elif isinstance(value, dict):
-            return {k: self._redact_pii_in_value(v) for k, v in value.items()}
+            return {k: self._sanitize_strings_in_value(v) for k, v in value.items()}
         elif isinstance(value, list):
-            return [self._redact_pii_in_value(item) for item in value]
+            return [self._sanitize_strings_in_value(item) for item in value]
         return value
 
     @staticmethod
