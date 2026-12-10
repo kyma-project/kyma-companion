@@ -117,6 +117,7 @@ class KymaAgentExecutor(AgentExecutor):
                 x_target_cluster_encrypted=str(metadata.get("x-target-cluster-encrypted", "")),
                 encryption_cache=encryption_cache,
             )
+            k8s_auth_headers.validate_headers()
             data_sanitizer = DataSanitizer(config.sanitization_config)
             k8s_client = K8sClient(k8s_auth_headers=k8s_auth_headers, data_sanitizer=data_sanitizer)
 
