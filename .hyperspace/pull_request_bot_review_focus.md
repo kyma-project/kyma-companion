@@ -5,7 +5,7 @@
 Any GitHub Actions workflow triggered by `pull_request_target` that runs PR-influenced code or uses secrets **must** be gated by the `e2e` GitHub environment, which requires codeowner approval before the job runs. The former `check-codeowner-auth` action and `authorize` job were removed because they depended on `GIT_BOT_TOKEN`, which is no longer available; do **not** ask for them to be added back. Flag a violation if any of the following are true:
 
 1. **Missing environment gate** — The workflow has no job that sets `environment: e2e`.
-2. **Broken `needs` chain** — Any other job in the workflow does not depend on the gated job (directly or transitively through other jobs that themselves depend on it) and does not set `environment: e2e` itself.
+2. **Broken `needs` chain** — Any other job in the workflow does not set `environment: e2e` itself and is not protected by a direct or transitive dependency on the gated job. The dependency chain must prevent execution unless the environment gate has passed; flag job-level conditions such as `if: always()` that allow execution when the gated job was skipped or rejected, even if `needs` is present.
 3. **Gate removed or weakened** — A PR modifies an existing `pull_request_target` workflow and removes or bypasses the `environment: e2e` setting or the `needs` dependency on the gated job.
 
 ### Expected Pattern
