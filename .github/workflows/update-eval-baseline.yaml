@@ -106,7 +106,7 @@ jobs:
           gh label create baseline-update --color BFD4F2 \
             --description "Automated evaluation baseline refresh" 2>/dev/null || true
           # Reuse an existing open bot PR for this source PR instead of creating a duplicate.
-          if gh pr view "$BRANCH" --json state --jq '.state' 2>/dev/null | grep -q OPEN; then
+          if grep -q OPEN < <(gh pr view "$BRANCH" --json state --jq '.state' 2>/dev/null); then
             echo "PR for ${BRANCH} already open - branch updated, nothing else to do."
             exit 0
           fi
