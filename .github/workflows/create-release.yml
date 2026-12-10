@@ -297,7 +297,8 @@ jobs:
       - name: Check if the checked out branch is the release branch.
         run: |
           git branch --show-current
-          git branch --show-current | grep -q "${RELEASE_BRANCH}"
+          CURRENT_BRANCH="$(git branch --show-current)"
+          grep -q "${RELEASE_BRANCH}" <<<"${CURRENT_BRANCH}"
 
       # All checks of this workflow ran against TESTED_SHA. If the release branch moved during the run,
       # the head is an untested commit, so stop instead of tagging it.
