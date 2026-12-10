@@ -1,3 +1,4 @@
+import importlib.util
 import os
 from json import JSONDecodeError
 from pathlib import Path
@@ -5,6 +6,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
+from utils import settings as settings_module
 from utils.settings import (
     RAG_NUM_QUERIES,
     RAG_TOP_K,
@@ -131,3 +133,56 @@ def test_validate_allowed_k8s_domains(description, domains, should_raise):
             validate_allowed_k8s_domains(domains)
     else:
         assert validate_allowed_k8s_domains(domains) is None, description
+
+
+def _load_settings_copy(redis_ssl_enabled: str | None, **extra_env: str):
+    """Execute a private copy of utils.settings under a patched environment.
+
+    The shared utils.settings module is left untouched, so other tests keep their imported constants.
+    """
+    env = {"REDIS_USER": "", "REDIS_PASSWORD": "", **extra_env}
+    with patch.dict(os.environ, env):
+        if redis_ssl_enabled is None:
+            os.environ.pop("REDIS_SSL_ENABLED", None)
+        else:
+            os.environ["REDIS_SSL_ENABLED"] = redis_ssl_enabled
+        spec = importlib.util.spec_from_file_location("settings_copy_for_test", settings_module.__file__)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+@pytest.mark.parametrize(
+    "raw_value, expected",
+    [
+        (None, False),
+        ("true", True),
+        ("True", True),
+        ("1", True),
+        ("false", False),
+        ("False", False),
+        ("0", False),
+        ("off", False),
+    ],
+)
+def test_redis_ssl_enabled_is_parsed_as_boolean(raw_value, expected):
+    """Explicit false values must not enable TLS through string truthiness."""
+    loaded = _load_settings_copy(raw_value)
+    assert loaded.REDIS_SSL_ENABLED is expected
+
+
+def test_redis_ssl_enabled_rejects_invalid_value():
+    """An unrecognised value fails at startup rather than silently enabling TLS."""
+    with pytest.raises(ValueError):
+        _load_settings_copy("maybe")
+
+
+@pytest.mark.parametrize(
+    "ssl_value, expected_scheme",
+    [("false", "redis"), ("true", "rediss")],
+)
+def test_redis_url_scheme_follows_transport(ssl_value, expected_scheme):
+    """The generated REDIS_URL uses the scheme matching the transport the client will use."""
+    loaded = _load_settings_copy(ssl_value, REDIS_HOST="redis.example.com", REDIS_PORT="6380")
+    assert loaded.REDIS_URL.startswith(f"{expected_scheme}://redis.example.com:6380/")

@@ -89,16 +89,19 @@ REDIS_PORT = config("REDIS_PORT", default=6379, cast=int)
 REDIS_USER = config("REDIS_USER", default="")  # optional
 REDIS_PASSWORD = config("REDIS_PASSWORD", default="")  # optional
 REDIS_DB_NUMBER = config("REDIS_DB_NUMBER", default=0, cast=int)  # optional
+# Parsed as a boolean: "true"/"1"/"yes"/"on" enable TLS, "false"/"0"/"no"/"off" disable it,
+# any other value raises ValueError at startup instead of silently enabling TLS.
+REDIS_SSL_ENABLED = config("REDIS_SSL_ENABLED", default=False, cast=bool)
 user_part = f"{REDIS_USER}" if REDIS_USER else ""
 auth_part = f"{user_part}:{REDIS_PASSWORD}@" if REDIS_USER or REDIS_PASSWORD else ""
-REDIS_URL = f"redis://{auth_part}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB_NUMBER}"
+# Generated from the separate REDIS_* fields above, which the Redis client uses. The scheme follows the transport.
+REDIS_URL = f"{'rediss' if REDIS_SSL_ENABLED else 'redis'}://{auth_part}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB_NUMBER}"
 REDIS_TTL = config("REDIS_TTL", default=43200, cast=int)  # Default 12 Hours
 KYMA_AGENT_CONVERSATION_TTL = config("KYMA_AGENT_CONVERSATION_TTL", default=604800, cast=int)  # Default 7 Days
 KYMA_AGENT_CONVERSATION_PREFIX = config("KYMA_AGENT_CONVERSATION_PREFIX", default="kyma_agent_conversation:")
 KYMA_AGENT_CONVERSATION_INSTANCE_PREFIX = config(
     "KYMA_AGENT_CONVERSATION_INSTANCE_PREFIX", default="kyma_agent_conversation_instance:"
 )
-REDIS_SSL_ENABLED = config("REDIS_SSL_ENABLED", default=False)
 
 # RAG
 RAG_RELEVANCY_SCORE_THRESHOLD = config("RAG_RELEVANCY_SCORE_THRESHOLD", default=0.5, cast=float)
