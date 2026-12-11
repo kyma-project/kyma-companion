@@ -15,7 +15,11 @@
 #     sh -c "$(curl ...)",
 #   - the install.python-poetry.org installer,
 #   - fetches from moving branches (raw.githubusercontent.com/<owner>/<repo>/main/...),
-#   - stable.txt / "latest" selectors for downloads.
+#   - stable.txt / "latest" selectors for downloads,
+#   - Helm charts that are not a local archive: "helm repo add", and "helm install|upgrade" whose
+#     command has no local "*.tgz" argument (a repository or oci:// reference, a URL, a bare
+#     variable or a chart directory). Download the archive with download-verified.sh (see
+#     .github/scripts/install-helm-chart.sh) and install that file.
 # Use .github/scripts/download-verified.sh (digest-pinned) or a pinned composite
 # action instead (see .github/actions/setup-k3d, setup-kubectl, install-poetry).
 #
@@ -23,7 +27,7 @@
 #   - download to a file, then run it (curl -o x.sh ...; bash x.sh),
 #   - pip/pipx install from VCS URLs, direct URLs or without --require-hashes,
 #   - other ecosystems and package managers: npx / npm i -g, go install ...@latest,
-#     cargo install, gem, apt/brew repositories, docker images by tag, helm charts,
+#     cargo install, gem, apt/brew repositories, docker images by tag, "helm pull" / "helm template",
 #   - obfuscated or indirect forms (variables holding the URL or the interpreter,
 #     base64, heredocs, scripts generated at run time, actions fetching code).
 #
@@ -34,6 +38,23 @@
 # line of the joined command carries it, so a marker on one continuation line
 # can never exempt the other lines. Every exempted finding is printed as an
 # "ALLOWED" line so it stays visible in the CI log.
+#
+# Maintaining the guard:
+#   - Run it: "check-workflow-downloads.sh" scans the repository; "--self-test" proves every rule
+#     against the fixtures in self_test() below; .github/scripts/tests/test-check-workflow-downloads.sh
+#     proves it fails closed. CI runs all three (lint-workflows.yml, job "download-guard").
+#   - Add a rule or a case: add a fixture to self_test() FIRST (expect_flagged <name> <rule> <text>
+#     for something that must be flagged, expect_clean <name> <text> for something that must pass,
+#     expect_allowed for an exempted one), see it fail with --self-test, then change the awk rules.
+#     Add a "good" fixture for every new "bad" one so the rule does not over-match.
+#   - "# ci-guard-allow: <reason>" exempts ONE command and prints it in the CI log. It is not a way to
+#     silence the guard: use it only for content that is data-only or otherwise unable to run code
+#     and say why in the reason. A pull request that adds one needs an explicit justification
+#     from its author and the approval of a reviewer who has read that reason. Prefer
+#     download-verified.sh, a pinned composite action or a pinned URL over an exemption.
+#   - Pins (versions and digests) are bumped as described in .github/ci-tools/pins.env,
+#     .github/ci-tools/poetry-requirements.in and
+#     scripts/python/wait-for-commit-check/requirements.in.
 #
 # Usage:
 #   check-workflow-downloads.sh              scan .github/workflows, actions, scripts
@@ -77,6 +98,11 @@ scan_file() {
       getter = ws "*((sudo|env)" ws "+)?([^[:space:]]*/)?(curl|wget)"
       subst_re = "(^|[^A-Za-z0-9_])(eval|bash|sh|zsh|dash|ksh|source|python[0-9.]*|perl|ruby|node|pwsh|powershell)[^;|]*(\\$[(]|<[(]|`)" getter
       dot_re = "(^|[[:space:];&|(])[.]" ws "+[^;|]*<[(]" getter
+      # helm: a repository registration, or an install/upgrade of anything but a local .tgz archive.
+      helm_repo_re = "(^|[^A-Za-z0-9_./-])helm" ws "+repo" ws "+add([[:space:]]|$)"
+      helm_inst_re = "(^|[^A-Za-z0-9_./-])helm" ws "+([^|;&]*" ws ")?(install|upgrade)([[:space:]]|$)"
+      # A token that ends in .tgz and has no ":" or "=" (so no URL and no "--set x=y.tgz").
+      tgz_re = "(^|" ws ")[\"" sq "]?[^[:space:]:=\"" sq "]*[.]tgz[\"" sq "]?(" ws "|$)"
       latest_re = "https?://[^[:space:]\"" sq "]*/latest([/?\"" sq "]|" ws "|$)"
     }
     # Split a physical line into code and a trailing shell comment. A "#" starts a
@@ -97,7 +123,7 @@ scan_file() {
         prev = c
       }
     }
-    function check(text, lineno,    t) {
+    function check(text, lineno,    t, rest) {
       t = text
       # Rule: pipe a download into a shell or interpreter.
       if (t ~ pipe_re)
@@ -116,6 +142,15 @@ scan_file() {
       if (t ~ /stable(-[0-9.]+)?\.txt/ || t ~ /\/releases\/latest/ || t ~ /\/latest\/download/ || \
           (t ~ /(curl|wget)/ && t ~ latest_re))
         report("mutable-latest-selector", lineno, t)
+      # Rule: Helm charts must be installed from a verified local archive, not a repository.
+      if (t ~ helm_repo_re)
+        report("unpinned-helm-chart", lineno, t)
+      if (match(t, helm_inst_re)) {
+        rest = substr(t, RSTART)
+        sub(/[|;&].*$/, "", rest)
+        if (rest !~ tgz_re)
+          report("unpinned-helm-chart", lineno, t)
+      }
     }
     function report(rule, lineno, text) {
       gsub(/^[[:space:]]+/, "", text)
@@ -285,6 +320,36 @@ self_test() {
   expect_flagged raw-refs-heads-main moving-branch-download \
     '        kubectl apply -f https://raw.githubusercontent.com/org/repo/refs/heads/main/crd.yaml'
 
+  echo "Bad patterns: Helm charts that are not a verified local archive (must be flagged):"
+  expect_flagged helm-repo-add unpinned-helm-chart \
+    '        helm repo add redis-stack https://redis-stack.github.io/helm-redis-stack/'
+  expect_flagged helm-repo-add-force unpinned-helm-chart \
+    '        helm repo add --force-update redis-stack https://redis-stack.github.io/helm-redis-stack/'
+  expect_flagged helm-install-repo-chart unpinned-helm-chart \
+    '        helm install --wait redis-stack redis-stack/redis-stack --set auth.enabled=false -n redis'
+  expect_flagged helm-install-repo-chart-version unpinned-helm-chart \
+    '        helm install redis-stack redis-stack/redis-stack --version 0.4.21 -n redis'
+  expect_flagged helm-upgrade-install-repo-chart unpinned-helm-chart \
+    '        helm upgrade --install redis-stack redis-stack/redis-stack -n redis'
+  expect_flagged helm-install-oci unpinned-helm-chart \
+    '        helm install x oci://ghcr.io/org/charts/x --version 1.2.3'
+  expect_flagged helm-install-url unpinned-helm-chart \
+    '        helm install x https://example.com/charts/x-1.2.3.tgz'
+  expect_flagged helm-install-variable unpinned-helm-chart \
+    '        helm install x "$CHART" -n redis'
+  expect_flagged helm-install-local-directory unpinned-helm-chart \
+    '        helm install x ./chart -f ./values.yaml'
+  expect_flagged helm-install-values-tgz-lookalike unpinned-helm-chart \
+    '        helm install x repo/x --set chart=x.tgz'
+  expect_flagged helm-global-flag-then-install unpinned-helm-chart \
+    '        helm --kube-context k3d-test install x repo/x'
+  expect_flagged helm-install-after-and unpinned-helm-chart \
+    '        kubectl create namespace redis && helm install x repo/x -n redis'
+  expect_flagged helm-install-multiline unpinned-helm-chart \
+    $'        helm install --wait x \\\n          repo/x -n redis'
+  expect_flagged helm-install-with-local-tgz-in-other-command unpinned-helm-chart \
+    '        helm install x repo/x -n redis; tar -czf out.tgz data'
+
   echo "Bad patterns: multi-line commands (must be flagged):"
   expect_flagged continuation-backslash pipe-to-interpreter \
     $'        curl -sSL https://example.com/i.sh \\\n          | bash'
@@ -350,6 +415,9 @@ self_test() {
   expect_allowed explicit-allow-all-lines pipe-to-interpreter \
     $'        curl -sSL https://x.io/i.sh | # ci-guard-allow: reason one\n          bash # ci-guard-allow: reason two'
 
+  expect_allowed helm-repo-add-allowed unpinned-helm-chart \
+    '        helm repo add stable https://charts.example.com/ # ci-guard-allow: read-only lookup, nothing is installed from it'
+
   echo "Good patterns (must not be flagged):"
   expect_clean composite-actions \
     $'      - uses: ./.github/actions/setup-k3d\n      - uses: org/repo/.github/actions/setup-kubectl@main\n      - uses: ./.github/actions/install-poetry'
@@ -379,6 +447,20 @@ self_test() {
     '        curl -sSL https://github.com/org/repo/archive/refs/tags/v1.2.3.tar.gz -o repo.tgz'
   expect_clean release-at-tag \
     '        curl -sSL https://github.com/org/repo/releases/download/v1.2.3/tool -o tool'
+  expect_clean helm-install-local-archive \
+    '        helm install --wait redis-stack ./redis-stack-0.4.21.tgz --set auth.enabled=false -n redis'
+  expect_clean helm-install-local-archive-quoted-var \
+    '        helm install "$release" "${work_dir}/redis-stack-0.4.21.tgz" --namespace "$namespace"'
+  expect_clean helm-upgrade-install-local-archive \
+    '        helm upgrade --install x /tmp/x-1.2.3.tgz -n redis'
+  expect_clean helm-install-archive-multiline \
+    $'        helm install --wait x \\\n          ./x-1.2.3.tgz -n redis'
+  expect_clean helm-read-only-commands \
+    $'        helm version\n        helm list -A\n        helm status redis-stack -n redis\n        helm show chart ./x-1.2.3.tgz'
+  expect_clean helm-in-a-comment \
+    '        # helm install x repo/x  (no longer used)'
+  expect_clean not-the-helm-command \
+    '        echo "see the helm-charts install docs" && my-helm install x'
   expect_clean comment-only \
     '        # historically: curl -sSL https://install.python-poetry.org | python3 -'
   expect_clean trailing-comment-with-pattern \
