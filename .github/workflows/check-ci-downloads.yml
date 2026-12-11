@@ -1,0 +1,55 @@
+# The download guard and the tests of the CI install scripts. They only use actions/checkout, so
+# they are kept apart from lint-workflows.yml so that a startup failure of that workflow (it runs the
+# third-party rhysd/actionlint action) cannot also prevent these checks from running.
+
+name: Check CI downloads
+
+on:
+  pull_request:
+    branches:
+      - "main"
+      - "release-**"
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/scripts/**"
+      - ".github/ci-tools/**"
+
+jobs:
+  download-guard:
+    name: Check remote downloads are digest-verified
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: none
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Proves the guard (a heuristic lint, not a security boundary) flags curl|bash-style
+      # installers, moving branches and latest selectors, and does not flag the digest-verified pattern.
+      - name: Self-test the guard
+        run: .github/scripts/check-workflow-downloads.sh --self-test
+
+      # The guard must fail closed: an unreadable or missing file, a missing or failing awk and
+      # an empty file list must produce an error, never "OK".
+      - name: Test that the guard fails closed
+        run: .github/scripts/tests/test-check-workflow-downloads.sh
+
+      - name: Check workflows, actions and CI scripts
+        run: .github/scripts/check-workflow-downloads.sh
+
+      # Digest mismatch, missing digest and download failure must fail before the payload runs.
+      - name: Test digest verification helpers
+        run: .github/scripts/tests/test-download-verified.sh
+
+      # Real install-ci-tool.sh / install-poetry.sh against pins and requirements copies with a
+      # changed digest/hash, duplicated pin keys and an inexact Poetry version, all offline.
+      - name: Test installer scripts
+        run: .github/scripts/tests/test-installers.sh
+
+      # A digest mismatch or missing pin must stop the Helm chart install before helm installs
+      # anything; "helm repo add" and repository chart references must never be used.
+      - name: Test Helm chart installer
+        run: .github/scripts/tests/test-install-helm-chart.sh
