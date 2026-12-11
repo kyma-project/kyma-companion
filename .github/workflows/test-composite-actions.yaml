@@ -5,7 +5,8 @@
 # pull_request_target). Other pull_request workflows also use the path form,
 # but every pull_request_target workflow must use @main so that the action
 # definition and its pins are read from the base repository.
-# Trigger: any change to a composite action under .github/actions/.
+# Trigger: any change to a composite action under .github/actions/, to the scripts they call
+# (.github/scripts/) or to the pins (.github/ci-tools/).
 
 name: "Test composite actions"
 

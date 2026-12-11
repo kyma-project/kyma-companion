@@ -58,3 +58,8 @@ jobs:
       # changed digest/hash, duplicated pin keys and an inexact Poetry version, all offline.
       - name: Test installer scripts
         run: .github/scripts/tests/test-installers.sh
+
+      # A digest mismatch or missing pin must stop the Helm chart install before helm installs
+      # anything; "helm repo add" and repository chart references must never be used.
+      - name: Test Helm chart installer
+        run: .github/scripts/tests/test-install-helm-chart.sh
