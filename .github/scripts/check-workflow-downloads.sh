@@ -42,7 +42,7 @@
 # Maintaining the guard:
 #   - Run it: "check-workflow-downloads.sh" scans the repository; "--self-test" proves every rule
 #     against the fixtures in self_test() below; .github/scripts/tests/test-check-workflow-downloads.sh
-#     proves it fails closed. CI runs all three (lint-workflows.yml, job "download-guard").
+#     proves it fails closed. CI runs all three (check-ci-downloads.yml).
 #   - Add a rule or a case: add a fixture to self_test() FIRST (expect_flagged <name> <rule> <text>
 #     for something that must be flagged, expect_clean <name> <text> for something that must pass,
 #     expect_allowed for an exempted one), see it fail with --self-test, then change the awk rules.
