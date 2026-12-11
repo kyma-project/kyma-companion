@@ -205,6 +205,46 @@ pins_dupver="${work}/pins-dupver.env"
 check "duplicate version key fails closed" 1 run_tool k3d --bin-dir "${work}/bin-dupver" --pins "$pins_dupver"
 assert_absent "duplicate version key: no binary at install path" "${work}/bin-dupver/k3d"
 
+# The bin directory goes on PATH ahead of /usr/local/bin: it may only hold k3d and kubectl regular
+# files (and the one that is not being installed must still match its pin).
+echo "install-ci-tool.sh (pre-existing bin directory):"
+expect_bin_refused() { # <name> <dir>: exit 1, nothing downloaded
+  local had_k3d=0
+  if [[ -e "$2/k3d" || -L "$2/k3d" ]]; then had_k3d=1; fi
+  rm -f "$CURL_ARGS_LOG"
+  check "$1: refused" 1 run_tool k3d --bin-dir "$2" --pins "$pins_good"
+  assert_absent "$1: nothing downloaded" "$CURL_ARGS_LOG"
+  if [[ "$had_k3d" -eq 0 ]]; then assert_absent "$1: k3d not installed" "$2/k3d"; fi
+}
+mkdir -p "${work}/bin-extra"
+printf '#!/bin/sh\necho planted\n' >"${work}/bin-extra/python3"
+expect_bin_refused "unexpected executable (python3) in the bin dir" "${work}/bin-extra"
+expect_bin_refused "unexpected executable (python3) in the bin dir, message" "${work}/bin-extra"
+cp "${work}/out.log" "${work}/bin-extra.log"
+check "the refusal names the unexpected entry" 0 grep -q "unexpected entry in ${work}/bin-extra: python3" "${work}/bin-extra.log"
+mkdir -p "${work}/bin-hidden"
+printf 'x\n' >"${work}/bin-hidden/.hidden"
+expect_bin_refused "hidden file in the bin dir" "${work}/bin-hidden"
+mkdir -p "${work}/bin-dir-entry/kubectl"
+expect_bin_refused "directory named kubectl in the bin dir" "${work}/bin-dir-entry"
+mkdir -p "${work}/bin-link-entry"
+ln -s /bin/sh "${work}/bin-link-entry/k3d"
+expect_bin_refused "symlink named k3d in the bin dir" "${work}/bin-link-entry"
+mkdir -p "${work}/real-bin"
+ln -s "${work}/real-bin" "${work}/bin-is-link"
+expect_bin_refused "bin dir that is a symlink" "${work}/bin-is-link"
+printf 'x\n' >"${work}/bin-is-file"
+expect_bin_refused "bin dir that is a file" "${work}/bin-is-file"
+mkdir -p "${work}/bin-bad-kubectl"
+printf '#!/bin/sh\necho planted kubectl\n' >"${work}/bin-bad-kubectl/kubectl"
+expect_bin_refused "kubectl that does not match its pin while installing k3d" "${work}/bin-bad-kubectl"
+assert_equal "the unexpected kubectl was left untouched" "$(cat "${work}/bin-bad-kubectl/kubectl")" "$(printf '#!/bin/sh\necho planted kubectl')"
+# Positive controls: an empty directory and a directory with the other pinned tool are accepted.
+mkdir -p "${work}/bin-empty"
+check "an empty existing bin dir is accepted" 0 run_tool k3d --bin-dir "${work}/bin-empty" --pins "$pins_good"
+check "a bin dir holding the other pinned tool is accepted (k3d then kubectl)" 0 run_tool kubectl --bin-dir "${work}/bin-empty" --pins "$pins_good"
+check "re-running an install in a populated bin dir works" 0 run_tool k3d --bin-dir "${work}/bin-empty" --pins "$pins_good"
+
 ##############################################################################
 echo "install-poetry.sh (local fake wheel, no network):"
 
@@ -303,6 +343,90 @@ assert_equal "python is not resolvable through the link dir" "$(env PATH="${work
 check "relative --link-dir works" 0 bash -c 'cd "$1" && shift && "$@"' _ "$planted" \
   "$install_poetry" --venv-dir venv-rel2 --requirements req-rel.txt --link-dir rel-bin
 assert_present "relative --link-dir: poetry symlink created below the caller's directory" "${planted}/rel-bin/poetry"
+
+# A pre-existing virtualenv directory is rebuilt from scratch: a "*.pth" file planted in its
+# site-packages would run on every start of its interpreter (also with -I).
+echo "install-poetry.sh (stale virtualenv directory):"
+stale="${work}/venv-stale"
+python3 -I -m venv "$stale"
+purelib="$("${stale}/bin/python" -I -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+pth_marker="${work}/PTH_RAN"
+printf 'import os; open(%s, "a").write("pth\\n")\n' "'${pth_marker}'" >"${purelib}/zz-planted.pth"
+printf 'stale-state\n' >"${stale}/leftover.txt"
+rm -f "$pth_marker"
+check "stale venv with a planted .pth: install succeeds" 0 "$install_poetry" --venv-dir "$stale" --requirements "$req_good"
+assert_absent "planted .pth in the stale venv did not run" "$pth_marker"
+assert_absent "planted .pth file is gone" "${purelib}/zz-planted.pth"
+assert_absent "other stale content is gone" "${stale}/leftover.txt"
+assert_present "stale venv: poetry installed" "${stale}/bin/poetry"
+# A directory that is neither empty nor a virtualenv is never cleared.
+mkdir -p "${work}/not-a-venv"
+printf 'precious\n' >"${work}/not-a-venv/data.txt"
+check "non-empty directory without pyvenv.cfg is refused" 1 "$install_poetry" --venv-dir "${work}/not-a-venv" --requirements "$req_good"
+assert_equal "the refused directory is untouched" "$(cat "${work}/not-a-venv/data.txt")" "precious"
+mkdir -p "${work}/venv-target"
+ln -s "${work}/venv-target" "${work}/venv-symlink"
+check "a symlink as the virtualenv directory is refused" 1 "$install_poetry" --venv-dir "${work}/venv-symlink" --requirements "$req_good"
+mkdir -p "${work}/empty-venv-dir"
+check "an empty existing directory is accepted" 0 "$install_poetry" --venv-dir "${work}/empty-venv-dir" --requirements "$req_good"
+# install-poetry and setup-poetry both run this script on the same directories in one job.
+check "first run of two in one job" 0 "$install_poetry" --venv-dir "${work}/venv-twice" --requirements "$req_good" --link-dir "${work}/twice-bin"
+check "second run in the same job (same venv and link dir)" 0 "$install_poetry" --venv-dir "${work}/venv-twice" --requirements "$req_good" --link-dir "${work}/twice-bin"
+assert_equal "after two runs the link dir holds only poetry" "$(ls -A "${work}/twice-bin")" "poetry"
+assert_equal "after two runs poetry through the link works" "$("${work}/twice-bin/poetry" --version)" "Poetry (version 2.5.1)"
+assert_equal "after two runs the link points into the venv" "$(readlink "${work}/twice-bin/poetry")" "${work}/venv-twice/bin/poetry"
+# The link directory is on PATH: anything but the poetry symlink is refused before anything is built.
+mkdir -p "${work}/link-extra"
+printf '#!/bin/sh\necho planted\n' >"${work}/link-extra/pip"
+check "unexpected file in the link dir is refused" 1 "$install_poetry" --venv-dir "${work}/venv-link-extra" --requirements "$req_good" --link-dir "${work}/link-extra"
+assert_absent "link dir with an unexpected file: no venv was created" "${work}/venv-link-extra"
+mkdir -p "${work}/link-regular"
+printf '#!/bin/sh\necho planted\n' >"${work}/link-regular/poetry"
+check "a regular file named poetry in the link dir is refused" 1 "$install_poetry" --venv-dir "${work}/venv-link-regular" --requirements "$req_good" --link-dir "${work}/link-regular"
+ln -s "${work}/venv-target" "${work}/link-symlink"
+check "a symlink as the link dir is refused" 1 "$install_poetry" --venv-dir "${work}/venv-link-symlink" --requirements "$req_good" --link-dir "${work}/link-symlink"
+
+# Each layer of the Python isolation on its own. "-I" is exercised with PYTHONPATH (an isolated
+# interpreter ignores it; planted venv/pip packages would write the marker) for both python calls.
+echo "install-poetry.sh (isolation layers: -I and the clean working directory):"
+rm -f "$planted_marker"
+check "PYTHONPATH with planted venv/pip packages is ignored (-I)" 0 env PYTHONPATH="$planted" \
+  "$install_poetry" --venv-dir "${work}/venv-pythonpath" --requirements "$req_good"
+assert_absent "PYTHONPATH planted modules were not executed" "$planted_marker"
+assert_present "PYTHONPATH test: poetry installed" "${work}/venv-pythonpath/bin/poetry"
+# Static checks of the other layers (a "-I" or the directory change alone is hidden by the other layer
+# in a behavioural test, so removing only one of them must still fail here).
+code_lines="$(grep -vE '^[[:space:]]*#' "$install_poetry")"
+py_calls="$(grep -E '(^|[[:space:]"/])(python3?|python[0-9.]+)("|[[:space:]])' <<<"$code_lines" | grep -E -- '-m (venv|pip)' || true)"
+py_call_count="$(grep -c . <<<"$py_calls" || true)"
+py_without_i="$(grep -vE -- '(^|[[:space:]])-I([[:space:]]|$)' <<<"$py_calls" || true)"
+if [[ "$py_call_count" -ge 2 && -z "$py_without_i" ]]; then
+  echo "  ok   every python invocation (${py_call_count}) runs with -I"
+else
+  echo "  FAIL python invocations without -I (of ${py_call_count}): ${py_without_i}"
+  failures=$((failures + 1))
+fi
+# shellcheck disable=SC2016
+cd_line="$(grep -nE '^[[:space:]]*cd -- "\$clean_dir"[[:space:]]*$' "$install_poetry" | head -n 1 | cut -d: -f1 || true)"
+first_py_line="$(grep -nE -- '-m (venv|pip)' "$install_poetry" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n 1 | cut -d: -f1 || true)"
+if [[ -n "$cd_line" && -n "$first_py_line" && "$cd_line" -lt "$first_py_line" ]]; then
+  echo "  ok   cd -- \"\$clean_dir\" (line ${cd_line}) precedes the first python call (line ${first_py_line})"
+else
+  echo "  FAIL no 'cd -- \"\$clean_dir\"' before the first python call (cd: '${cd_line}', python: '${first_py_line}')"
+  failures=$((failures + 1))
+fi
+if grep -qE '^[[:space:]]*clean_dir="\$\(mktemp -d\)"' "$install_poetry"; then
+  echo "  ok   the clean directory is a fresh mktemp -d"
+else
+  echo "  FAIL the clean directory is not created with mktemp -d"
+  failures=$((failures + 1))
+fi
+if grep -qE -- 'python3 -I -m venv --clear ' "$install_poetry"; then
+  echo "  ok   the virtualenv is created with --clear"
+else
+  echo "  FAIL the virtualenv is not created with --clear"
+  failures=$((failures + 1))
+fi
 
 # Static checks of the pip invocation (flags that cannot be exercised offline).
 echo "install-poetry.sh (static pip flag checks):"
