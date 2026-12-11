@@ -221,6 +221,17 @@ check "unknown option is rejected" 1 run_chart redis-stack --release r --namespa
 assert_absent "usage errors: nothing downloaded" "$CURL_ARGS_LOG"
 assert_absent "usage errors: helm was never called" "$HELM_LOG"
 
+# --- extra helm arguments that would change which chart is installed are refused ------------
+for bad_arg in --repo=https://evil.example/charts --version=9.9.9 --devel --dependency-update oci://ghcr.io/org/x https://evil.example/x.tgz ./other.tgz --keyring=/tmp/k; do
+  reset_logs
+  check "extra argument '${bad_arg}' is refused" 1 run_chart redis-stack --release r --namespace redis --pins "$pins_good" -- --wait "$bad_arg"
+  assert_absent "extra argument '${bad_arg}': nothing downloaded" "$CURL_ARGS_LOG"
+  assert_absent "extra argument '${bad_arg}': helm was never called" "$HELM_LOG"
+done
+reset_logs
+check "separate --repo value is refused" 1 run_chart redis-stack --release r --namespace redis --pins "$pins_good" -- --repo https://evil.example/charts
+assert_absent "separate --repo value: helm was never called" "$HELM_LOG"
+
 # --- download failure: no install ------------------------------------------------------------
 cat >"${work}/failing-curl" <<'EOF2'
 #!/bin/sh

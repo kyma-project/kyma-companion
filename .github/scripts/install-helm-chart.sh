@@ -16,7 +16,9 @@
 # Supported charts: redis-stack
 #
 # Extra arguments after "--" are passed to "helm install" unchanged (for example
-# --wait --set auth.enabled=false). The namespace must already exist.
+# --wait --set auth.enabled=false), except those that would change which chart is installed
+# (--repo, --version, --devel, --dependency-update, oci:// or URL or *.tgz references), which are
+# refused. The namespace must already exist.
 ##############################################################################
 
 set -o nounset
@@ -48,6 +50,16 @@ while [[ $# -gt 0 ]]; do
       ;;
     -*) die "unknown argument: $1" ;;
     *) [[ -z "$chart" ]] || die "only one chart can be given"; chart="$1"; shift ;;
+  esac
+done
+
+# The extra arguments must not change WHICH chart is installed: no repository, OCI/URL reference,
+# version selection or dependency download. The chart is always the verified local archive.
+for arg in ${helm_args[@]+"${helm_args[@]}"}; do
+  case "$arg" in
+    --repo | --repo=* | --version | --version=* | --devel | --devel=* | --dependency-update | --dependency-update=* | oci://* | http://* | https://* | *.tgz | --verify | --keyring | --keyring=*)
+      die "extra helm argument not allowed (the chart is always the verified archive): ${arg}"
+      ;;
   esac
 done
 
@@ -88,7 +100,7 @@ archive="${work_dir}/${chart}-${version}.tgz"
 # (errexit), so "helm install" below is never reached.
 "${script_dir}/download-verified.sh" --url "$url" --sha256 "$sha256" --output "$archive" --mode 0644
 
-# The archive path is spelled out as a ".tgz" file on purpose: the workflow guard accepts "helm install"
-# only for a local archive.
+# This is the only place that calls "helm install" (the workflow guard allows helm only in this file,
+# matched by its exact path): the chart is the absolute path of the archive verified above.
 helm install "$release" "${work_dir}/${chart}-${version}.tgz" --namespace "$namespace" ${helm_args[@]+"${helm_args[@]}"}
 echo "install-helm-chart: ${chart} ${version} installed as ${release} in ${namespace}"
