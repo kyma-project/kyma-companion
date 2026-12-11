@@ -1,0 +1,14 @@
+# Direct dependency of run.py (the ONE place the version is chosen).
+#
+# requirements.txt is generated from this file and holds SHA-256 hashes for requests and ALL of its
+# transitive dependencies. CI installs it with `pip install --require-hashes --only-binary=:all:`
+# (push-e2e-tests-doc-indexer, pull-e2e-tests-doc-indexer, pull-api-tests, pull-evaluation-tests and
+# create-release workflows), so nothing unpinned or unhashed can be installed.
+#
+# How to bump (run from this directory, in a throwaway virtualenv with `uv` installed):
+#   1. Edit the version below.
+#   2. uv pip compile requirements.in --universal --python-version 3.10 --generate-hashes \
+#        --exclude-newer <a timestamp at least 7 days in the past> -o requirements.txt
+#      (keep the command in the header of requirements.txt in sync with the one you ran)
+#   3. Review the diff of requirements.txt (new transitive packages and versions) and open a PR.
+requests==2.32.4

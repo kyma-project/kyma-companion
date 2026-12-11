@@ -33,7 +33,7 @@ jobs:
 
       - name: Install requirements
         run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
+          pip install --require-hashes --only-binary=:all: -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       - name: Wait for build
         env:
