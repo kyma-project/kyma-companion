@@ -5,7 +5,8 @@
 # pull_request_target). Other pull_request workflows also use the path form,
 # but every pull_request_target workflow must use @main so that the action
 # definition and its pins are read from the base repository.
-# Trigger: any change to a composite action under .github/actions/.
+# Trigger: any change to a composite action under .github/actions/, to the scripts they call
+# (.github/scripts/) or to the pins (.github/ci-tools/).
 
 name: "Test composite actions"
 
@@ -137,7 +138,49 @@ jobs:
       - name: Run setup-k3d
         uses: ./.github/actions/setup-k3d
 
-      - name: Verify tools are available
+      - name: Verify the pinned tools are available
         run: |
+          k3d_pin="$(sed -n 's/^K3D_VERSION=//p' .github/ci-tools/pins.env)"
+          kubectl_pin="$(sed -n 's/^KUBECTL_VERSION=//p' .github/ci-tools/pins.env)"
+          if [ -z "$k3d_pin" ] || [ -z "$kubectl_pin" ]; then echo "ERROR: no k3d/kubectl pin found"; exit 1; fi
           kubectl version --client
           k3d version
+          # Whole-line matches: "v5.9.0" must not match "v5.9.01".
+          k3d version | grep -Fx -- "k3d version ${k3d_pin}"
+          kubectl version --client | grep -Fx -- "Client Version: ${kubectl_pin}"
+          [ "$(command -v k3d)" = "${RUNNER_TEMP}/ci-tools/bin/k3d" ]
+          [ "$(command -v kubectl)" = "${RUNNER_TEMP}/ci-tools/bin/kubectl" ]
+
+  test-setup-redis-stack:
+    name: Test setup-redis-stack action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run setup-kubectl
+        uses: ./.github/actions/setup-kubectl
+
+      - name: Run setup-k3d
+        uses: ./.github/actions/setup-k3d
+
+      - name: Create k3d cluster
+        run: k3d cluster create redis-action-test --agents=1
+
+      - name: Create redis namespace
+        run: kubectl create namespace redis
+
+      - name: Run setup-redis-stack
+        uses: ./.github/actions/setup-redis-stack
+
+      - name: Verify the pinned chart is installed and Redis is ready
+        run: |
+          chart_pin="$(sed -n 's/^REDIS_STACK_CHART_VERSION=//p' .github/ci-tools/pins.env)"
+          if [ -z "$chart_pin" ]; then echo "ERROR: no chart pin found"; exit 1; fi
+          helm list -n redis
+          helm list -n redis -o json | jq -e --arg chart "redis-stack-${chart_pin}" '.[] | select(.name == "redis-stack" and .chart == $chart and .status == "deployed")'
+          kubectl rollout status deployment/redis-stack -n redis --timeout=120s
+          # The action must not register the chart repository.
+          repos="$(helm repo list 2>/dev/null || true)"
+          if grep -q '^redis-stack[[:space:]]' <<<"$repos"; then echo "ERROR: the redis-stack chart repository was added"; exit 1; fi

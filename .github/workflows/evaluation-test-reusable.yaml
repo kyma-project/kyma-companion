@@ -111,12 +111,11 @@ jobs:
           kubectl apply -f tests/blackbox/data/api-test-crd-config/cr-general.yaml
           kubectl apply -f tests/blackbox/data/api-test-crd-config/cr-eu-only.yaml
 
-      - name: Redis Setup - Deploy Redis using Helm
-        run: |
-          kubectl create namespace redis
-          helm repo add redis-stack https://redis-stack.github.io/helm-redis-stack/
-          echo "Installing Redis using Helm..."
-          helm install --wait redis-stack redis-stack/redis-stack --set auth.enabled=false -n redis
+      - name: Redis Setup - Create namespace
+        run: kubectl create namespace redis
+
+      - name: Redis Setup - Deploy Redis using the digest-verified Helm chart
+        uses: kyma-project/kyma-companion/.github/actions/setup-redis-stack@main
 
       - name: Redis Setup - Change NodePort
         run: |
