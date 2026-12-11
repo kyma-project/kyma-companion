@@ -117,7 +117,8 @@ export CURL_ARGS_LOG="${work}/curl-args.log"
 
 # pins copy whose k3d digest matches the fixture (positive control) ...
 pins_good="${work}/pins-good.env"
-sed "s/^K3D_LINUX_AMD64_SHA256=.*/K3D_LINUX_AMD64_SHA256=${fixture_digest}/" "$real_pins" >"$pins_good"
+sed -e "s/^K3D_LINUX_AMD64_SHA256=.*/K3D_LINUX_AMD64_SHA256=${fixture_digest}/" \
+  -e "s/^KUBECTL_LINUX_AMD64_SHA256=.*/KUBECTL_LINUX_AMD64_SHA256=${fixture_digest}/" "$real_pins" >"$pins_good"
 # ... and copies with one digit changed (last, first character).
 pins_flip_last="${work}/pins-flip-last.env"
 sed "s/^K3D_LINUX_AMD64_SHA256=.*/K3D_LINUX_AMD64_SHA256=$(flip_last "$fixture_digest")/" "$real_pins" >"$pins_flip_last"
@@ -135,6 +136,52 @@ assert_equal "curl is called with -q first (ignores ~/.curlrc)" "$(head -n 1 "$C
 k3d_version="$(sed -n 's/^K3D_VERSION=//p' "$real_pins")"
 assert_equal "download URL is the fixed-version release URL" "$(tail -n 1 "$CURL_ARGS_LOG")" \
   "https://github.com/k3d-io/k3d/releases/download/${k3d_version}/k3d-linux-amd64"
+
+# curl argv and the exact URLs, derived from the committed pins (a "release/stable/" or other URL
+# change must be caught). The URL is the last argument and follows "--".
+assert_equal "curl: -- directly precedes the URL" "$(tail -n 2 "$CURL_ARGS_LOG" | head -n 1)" "--"
+for flag in --fail --tlsv1.2; do
+  if grep -qx -- "$flag" "$CURL_ARGS_LOG"; then echo "  ok   curl has ${flag}"; else echo "  FAIL curl lacks ${flag}"; failures=$((failures + 1)); fi
+done
+for opt in --proto --proto-redir; do
+  if grep -x -A1 -- "$opt" "$CURL_ARGS_LOG" | grep -x -- '=https' >/dev/null; then echo "  ok   curl has ${opt} =https"; else echo "  FAIL curl lacks ${opt} =https"; failures=$((failures + 1)); fi
+done
+kubectl_version="$(sed -n 's/^KUBECTL_VERSION=//p' "$real_pins")"
+rm -f "$CURL_ARGS_LOG"
+check "positive control: matching digest installs kubectl" 0 run_tool kubectl --bin-dir "${work}/bin-ok" --pins "$pins_good"
+assert_present "positive control: kubectl installed" "${work}/bin-ok/kubectl"
+assert_equal "kubectl: curl is called with -q first" "$(head -n 1 "$CURL_ARGS_LOG")" "-q"
+assert_equal "kubectl: download URL is the fixed-version release URL" "$(tail -n 1 "$CURL_ARGS_LOG")" \
+  "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl"
+assert_equal "kubectl: -- directly precedes the URL" "$(tail -n 2 "$CURL_ARGS_LOG" | head -n 1)" "--"
+
+# Post-install version check (it only runs on a linux/amd64 host): a stub uname makes any host
+# look like one, and the "k3d" served by the stub curl is a shell script that prints a version.
+uname_stub="${work}/uname-stub"
+mkdir -p "$uname_stub"
+cat >"${uname_stub}/uname" <<'EOF'
+#!/bin/sh
+case "$1" in
+  -s) echo Linux ;;
+  -m) echo x86_64 ;;
+  *) echo Linux ;;
+esac
+EOF
+chmod +x "${uname_stub}/uname"
+# make_k3d_stub <reported-version>: serves a script printing "k3d version <v>" and a pins copy with its digest.
+make_k3d_stub() {
+  printf '#!/bin/sh\necho "k3d version %s"\necho "k3s version v1.31.0-k3s1 (default)"\n' "$1" >"${work}/k3d-stub"
+  sed "s/^K3D_LINUX_AMD64_SHA256=.*/K3D_LINUX_AMD64_SHA256=$(sha256_of "${work}/k3d-stub")/" "$real_pins" >"${work}/pins-k3d-stub.env"
+}
+run_tool_linux() { FIXTURE="${work}/k3d-stub" PATH="${uname_stub}:${stub_dir}:${PATH}" "$install_tool" "$@"; }
+make_k3d_stub "v0.0.1-not-the-pin"
+check "k3d reporting a different version than pinned fails" 1 run_tool_linux k3d --bin-dir "${work}/bin-ver-bad" --pins "${work}/pins-k3d-stub.env"
+cp "${work}/out.log" "${work}/ver-bad.log"
+check "k3d version mismatch: message names both versions" 0 grep -q "reports version v0.0.1-not-the-pin, expected ${k3d_version}" "${work}/ver-bad.log"
+make_k3d_stub "$k3d_version"
+check "k3d reporting the pinned version succeeds" 0 run_tool_linux k3d --bin-dir "${work}/bin-ver-ok" --pins "${work}/pins-k3d-stub.env"
+make_k3d_stub "${k3d_version}0"
+check "k3d reporting the pinned version plus a suffix fails" 1 run_tool_linux k3d --bin-dir "${work}/bin-ver-suffix" --pins "${work}/pins-k3d-stub.env"
 
 check "pins copy, last digit changed: exit 4" 4 run_tool k3d --bin-dir "${work}/bin-flip-last" --pins "$pins_flip_last"
 assert_absent "last digit changed: no binary at install path" "${work}/bin-flip-last/k3d"
@@ -215,6 +262,48 @@ check "reported 2.5.10 (pin 2.5.1) fails" 1 env FAKE_POETRY_VERSION=2.5.10 "$ins
 check "reported 12.5.1 (pin 2.5.1) fails" 1 env FAKE_POETRY_VERSION=12.5.1 "$install_poetry" --venv-dir "${work}/venv-v3" --requirements "$req_good"
 check "reported 2.5.1.dev0 (pin 2.5.1) fails" 1 env FAKE_POETRY_VERSION=2.5.1.dev0 "$install_poetry" --venv-dir "${work}/venv-v4" --requirements "$req_good"
 
+# Python must not import modules from the working directory (composite action steps run in
+# $GITHUB_WORKSPACE, which can be a pull request checkout). The workspace plants
+# venv/__main__.py and pip/__main__.py (with an empty __init__.py, so they are regular packages
+# that win over the standard library ones) that would write a marker if "python -m venv" /
+# "python -m pip" picked them up from the current directory.
+echo "install-poetry.sh (planted modules in the working directory):"
+planted="${work}/planted-workspace"
+planted_marker="${work}/PLANTED_MODULE_RAN"
+mkdir -p "${planted}/venv" "${planted}/pip"
+for mod in venv pip; do
+  : >"${planted}/${mod}/__init__.py"
+  printf 'open(%s, "a").write("%s\\n")\n' "'${planted_marker}'" "$mod" >"${planted}/${mod}/__main__.py"
+done
+rm -f "$planted_marker"
+check "planted venv/pip in cwd: install still succeeds" 0 bash -c 'cd "$1" && shift && "$@"' _ "$planted" \
+  "$install_poetry" --venv-dir "${work}/venv-planted" --requirements "$req_good"
+assert_absent "planted venv/pip modules in cwd were not executed" "$planted_marker"
+assert_present "planted cwd: poetry installed" "${work}/venv-planted/bin/poetry"
+check "planted venv/pip in cwd: wrong hash is still rejected by pip" 1 bash -c 'cd "$1" && shift && "$@"' _ "$planted" \
+  "$install_poetry" --venv-dir "${work}/venv-planted-bad" --requirements "$req_flip"
+cp "${work}/out.log" "${work}/planted-bad.log"
+check "planted cwd, wrong hash: pip names the hash mismatch" 0 grep -q "DO NOT MATCH THE HASHES" "${work}/planted-bad.log"
+assert_absent "planted cwd, wrong hash: planted modules were not executed" "$planted_marker"
+assert_absent "planted cwd, wrong hash: no poetry installed" "${work}/venv-planted-bad/bin/poetry"
+# Relative --venv-dir/--requirements are resolved against the caller's directory.
+cp "$req_good" "${planted}/req-rel.txt"
+check "relative --venv-dir and --requirements work" 0 bash -c 'cd "$1" && shift && "$@"' _ "$planted" \
+  "$install_poetry" --venv-dir venv-rel --requirements req-rel.txt
+assert_present "relative paths: poetry installed below the caller's directory" "${planted}/venv-rel/bin/poetry"
+assert_absent "relative paths: planted modules were not executed" "$planted_marker"
+
+# --link-dir exposes ONLY a "poetry" symlink (not python, pip, ... of the venv) and it still runs.
+echo "install-poetry.sh (--link-dir):"
+check "install with --link-dir succeeds" 0 "$install_poetry" --venv-dir "${work}/venv-link" --requirements "$req_good" --link-dir "${work}/poetry-bin"
+assert_equal "link dir contains exactly one entry: poetry" "$(ls -A "${work}/poetry-bin")" "poetry"
+if [[ -L "${work}/poetry-bin/poetry" ]]; then echo "  ok   poetry in the link dir is a symlink"; else echo "  FAIL poetry in the link dir is not a symlink"; failures=$((failures + 1)); fi
+assert_equal "symlinked poetry runs with the venv interpreter" "$("${work}/poetry-bin/poetry" --version)" "Poetry (version 2.5.1)"
+assert_equal "python is not resolvable through the link dir" "$(env PATH="${work}/poetry-bin" /bin/sh -c 'command -v python; command -v python3; command -v pip' || true)" ""
+check "relative --link-dir works" 0 bash -c 'cd "$1" && shift && "$@"' _ "$planted" \
+  "$install_poetry" --venv-dir venv-rel2 --requirements req-rel.txt --link-dir rel-bin
+assert_present "relative --link-dir: poetry symlink created below the caller's directory" "${planted}/rel-bin/poetry"
+
 # Static checks of the pip invocation (flags that cannot be exercised offline).
 echo "install-poetry.sh (static pip flag checks):"
 pip_cmd="$(awk '
@@ -223,7 +312,7 @@ pip_cmd="$(awk '
   on && $0 !~ /\\[[:space:]]*$/ { on = 0 }
   END { print cmd }
 ' "$install_poetry")"
-for flag in "--require-hashes" "--only-binary=:all:" "--isolated"; do
+for flag in "--require-hashes" "--only-binary=:all:" "--isolated" "-I"; do
   if [[ " ${pip_cmd} " == *" ${flag} "* ]]; then
     echo "  ok   pip invocation has ${flag}"
   else

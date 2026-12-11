@@ -1,7 +1,7 @@
 name: "Install Poetry (hash-pinned)"
 description: >-
   Install the pinned Poetry version into a dedicated virtualenv with pip --require-hashes
-  from .github/ci-tools/poetry-requirements.txt and add it to PATH.
+  from .github/ci-tools/poetry-requirements.txt and put only the poetry executable on PATH.
   Does not run any remote installer script. Use this when Python is already set up;
   use setup-poetry to also set up Python with the Poetry cache.
 
@@ -17,5 +17,8 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        "${ACTION_PATH}/../../scripts/install-poetry.sh" --venv-dir "${RUNNER_TEMP}/ci-poetry"
-        echo "${RUNNER_TEMP}/ci-poetry/bin" >> "$GITHUB_PATH"
+        # Only a directory holding the single "poetry" symlink goes on PATH, not the venv bin
+        # (which also has python, pip, ...).
+        "${ACTION_PATH}/../../scripts/install-poetry.sh" \
+          --venv-dir "${RUNNER_TEMP}/ci-poetry" --link-dir "${RUNNER_TEMP}/ci-tools/poetry-bin"
+        echo "${RUNNER_TEMP}/ci-tools/poetry-bin" >> "$GITHUB_PATH"
