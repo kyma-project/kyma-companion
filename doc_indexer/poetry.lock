@@ -797,12 +797,12 @@ version = "0.4.6"
 description = "Cross-platform colored terminal text."
 optional = false
 python-versions = "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,!=3.5.*,!=3.6.*,>=2.7"
-groups = ["test"]
-markers = "os_name == \"nt\" or sys_platform == \"win32\""
+groups = ["main", "test"]
 files = [
     {file = "colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"},
     {file = "colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44"},
 ]
+markers = {main = "platform_system == \"Windows\"", test = "os_name == \"nt\" or sys_platform == \"win32\""}
 
 [[package]]
 name = "crashtest"
@@ -1253,14 +1253,14 @@ urllib3 = ["packaging (>=20.0)", "urllib3 (>=1.26.15,<3.0.0)"]
 
 [[package]]
 name = "google-genai"
-version = "2.23.0"
+version = "2.31.0"
 description = "GenAI Python SDK"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "google_genai-2.23.0-py3-none-any.whl", hash = "sha256:1e63211d44d188b8069c2b354d92b9bde25c1e821513fdbe1948b7c0d9f6b922"},
-    {file = "google_genai-2.23.0.tar.gz", hash = "sha256:1ceebffdcd2af30c039a922ba05de61cd4054bb61c94be7649c4bf9ff8b33c5f"},
+    {file = "google_genai-2.31.0-py3-none-any.whl", hash = "sha256:c87b9d495a24b09dedb29b852a201bea69ecd0b3f6c2561dc68f4055451b1b90"},
+    {file = "google_genai-2.31.0.tar.gz", hash = "sha256:71518537de2ba967a61960cba844691dca3dd4ff07726c01a6917d132213541e"},
 ]
 
 [package.dependencies]
@@ -1774,28 +1774,28 @@ xai = ["langchain-xai"]
 
 [[package]]
 name = "langchain-aws"
-version = "1.7.9"
+version = "1.9.3"
 description = "An integration package connecting AWS and LangChain"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "langchain_aws-1.7.9-py3-none-any.whl", hash = "sha256:a0803d4ac4db8481e044e6814dd5cc1572a3e9a238694e64c7959492e7abbe13"},
-    {file = "langchain_aws-1.7.9.tar.gz", hash = "sha256:2af21da1af458c6e7d43e58d26978711e15b81a6f9916da38d882d4ca7b58213"},
+    {file = "langchain_aws-1.9.3-py3-none-any.whl", hash = "sha256:7b23c0dff0190c94094a7aa285118d219eeb9ed4f2d005caf554a5800a10e915"},
+    {file = "langchain_aws-1.9.3.tar.gz", hash = "sha256:d37b442a16ffdc52ead72a92b8225bf8c66eb76ee91368e5ffe65eabca3dd8c1"},
 ]
 
 [package.dependencies]
 boto3 = ">=1.43.64"
-langchain-core = ">=1.6.3"
-numpy = ">=1.0.0,<3"
-pydantic = ">=2.10.6,<3"
+langchain-core = ">=1.7.6"
+numpy = ">=1.0.0"
+pydantic = ">=2.10.6"
 
 [package.extras]
-anthropic = ["anthropic[bedrock] (>=0.95.0)", "aws-bedrock-token-generator (>=1.1.0)", "langchain-anthropic"]
+anthropic = ["anthropic[bedrock] (>=0.95.0)", "aws-bedrock-token-generator (>=1.1.0)", "langchain-anthropic (>=1.7.6)"]
 nova-sonic = ["aws-sdk-bedrock-runtime (>=0.10) ; python_version >= \"3.12\"", "smithy-http[awscrt] ; python_version >= \"3.12\""]
 openai = ["aws-bedrock-token-generator (>=1.1.0)", "langchain-openai (>=1.0.0)", "openai (>=1.106.0)"]
-tools = ["beautifulsoup4 (>=4.13.4)", "bedrock-agentcore (>=1.23.0) ; python_version >= \"3.10\"", "playwright (>=1.53.0)"]
-valkey = ["valkey-glide-sync (>=2.0.0)"]
+tools = ["beautifulsoup4 (>=4.13.4)", "bedrock-agentcore (>=1.26.0) ; python_version >= \"3.10\"", "playwright (>=1.53.0)"]
+valkey = ["valkey-glide-sync (>=2.5.2)"]
 
 [[package]]
 name = "langchain-classic"
@@ -1890,21 +1890,21 @@ uuid-utils = ">=0.12.0"
 
 [[package]]
 name = "langchain-google-genai"
-version = "4.3.6"
+version = "4.4.3"
 description = "An integration package connecting Google's genai package and LangChain"
 optional = false
 python-versions = "<4.0.0,>=3.10.0"
 groups = ["main"]
 files = [
-    {file = "langchain_google_genai-4.3.6-py3-none-any.whl", hash = "sha256:00b75df114a519e434b304daabcd98ea885af87a78a4b059b3063490f65feb44"},
-    {file = "langchain_google_genai-4.3.6.tar.gz", hash = "sha256:d123cd8007ae63fc989bd869ef3853312b912007e63c2815b9aa2f089cfa6a05"},
+    {file = "langchain_google_genai-4.4.3-py3-none-any.whl", hash = "sha256:a3906f1813aee36e9e67e384b6d7bf6cacd6cd44610beef35ec1ae4fb23dd2a2"},
+    {file = "langchain_google_genai-4.4.3.tar.gz", hash = "sha256:171ca3a9a7707359def977004b99a84a963193e70e8b2c420ad2109e02ddc8ae"},
 ]
 
 [package.dependencies]
-filetype = ">=1.2.0,<2.0.0"
-google-genai = ">=1.65.0,<3.0.0"
-langchain-core = ">=1.6.0,<2.0.0"
-pydantic = ">=2.0.0,<3.0.0"
+filetype = ">=1.2.0"
+google-genai = ">=2.20.0"
+langchain-core = ">=1.7.5,<2.0.0"
+pydantic = ">=2.0.0"
 
 [[package]]
 name = "langchain-hana"
@@ -1928,24 +1928,24 @@ rdflib = ">=7.0.0,<8.0.0"
 
 [[package]]
 name = "langchain-openai"
-version = "1.6.7"
+version = "1.7.4"
 description = "An integration package connecting OpenAI and LangChain"
 optional = false
 python-versions = "<4.0.0,>=3.10.0"
 groups = ["main"]
 files = [
-    {file = "langchain_openai-1.6.7-py3-none-any.whl", hash = "sha256:e1b9b318fafc47b2dbc3485778aa23f809195065ee313611c188af29744b8e8e"},
-    {file = "langchain_openai-1.6.7.tar.gz", hash = "sha256:b276a01b43c5287382f62070a4e1ca5bad5581fadab8c086e46b79daa4bf975d"},
+    {file = "langchain_openai-1.7.4-py3-none-any.whl", hash = "sha256:aaee93369765bac7ebf640aab62f8ae16df403ed982737ae51f88f6a24a151ab"},
+    {file = "langchain_openai-1.7.4.tar.gz", hash = "sha256:8fd90e41588526d990f32262447adf8e130d7ce28ed66cefa315e64cc9dd12ce"},
 ]
 
 [package.dependencies]
 certifi = ">=2024.6.2"
-langchain-core = ">=1.6.6,<2.0.0"
-openai = ">=2.45.0,<4.0.0"
-tiktoken = ">=0.7.0,<1.0.0"
+langchain-core = ">=1.7.5,<2.0.0"
+openai = ">=2.45.0"
+tiktoken = ">=0.7.0"
 
 [package.extras]
-azure-identity = ["aiohttp (>=3.11.0,<4.0.0)", "azure-identity (>=1.25.0,<2.0.0)"]
+azure-identity = ["aiohttp (>=3.11.0)", "azure-identity (>=1.25.0)"]
 
 [[package]]
 name = "langchain-protocol"
@@ -2687,30 +2687,32 @@ files = [
 
 [[package]]
 name = "openai"
-version = "3.65.0"
+version = "2.54.0"
 description = "The official Python library for the openai API"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "openai-3.65.0-py3-none-any.whl", hash = "sha256:953c1ec4eb649e41f34fce91cba613b92179bcd2d2eda63cf039f6697ac1215c"},
-    {file = "openai-3.65.0.tar.gz", hash = "sha256:aa1549ac5fca834d2dce3d03974d11d4592b683dc458fb7a122806cc0d466144"},
+    {file = "openai-2.54.0-py3-none-any.whl", hash = "sha256:89089789197ccdb87f173a03145ed1598d00795220c93e96cf712b1cbf5e5f2b"},
+    {file = "openai-2.54.0.tar.gz", hash = "sha256:e3e6f8bc1ba30ddf381ace1a14340eed381cb984a1a59bd0f34b5be3b5d49cfa"},
 ]
 
 [package.dependencies]
-anyio = ">=4.10.0,<5"
-httpx2 = ">=2.12.0,<3"
-jiter = ">=0.16.0,<1"
-pydantic = ">=1.10.13,<2.0 || >=2.4.dev0,<3"
+anyio = ">=3.5.0,<5"
+distro = ">=1.7.0,<2"
+httpx = ">=0.23.0,<1"
+jiter = ">=0.10.0,<1"
+pydantic = ">=1.9.0,<3"
 sniffio = "*"
+tqdm = ">4"
 typing-extensions = ">=4.14,<5"
 
 [package.extras]
-aiohttp = ["aiohttp (>=3.14.4)", "multidict (>=6.9.1)", "yarl (>=1.25.1)"]
-bedrock = ["botocore (>=1.40.0,<2)", "urllib3 (>=2.7.0,<3)"]
-datalib = ["numpy (>=1)", "pandas (>=1.2.3)"]
-realtime = ["websockets (>=13,<18)"]
-vertex = ["google-auth[requests] (>=2.36,<3)"]
+aiohttp = ["aiohttp (>=3.14.1)", "httpx-aiohttp (>=0.1.9)"]
+bedrock = ["botocore (>=1.40.0,<2)"]
+datalib = ["numpy (>=1)", "pandas (>=1.2.3)", "pandas-stubs (>=1.1.0.11)"]
+httpx2 = ["anyio (>=4.10.0,<5)", "httpx (>=0.25.1,<1)", "httpx2 (>=2.7.0,<3)"]
+realtime = ["websockets (>=13,<16)"]
 voice-helpers = ["numpy (>=2.0.2)", "sounddevice (>=0.5.1)"]
 
 [[package]]
@@ -4142,14 +4144,14 @@ sap-ai-sdk-base = ">=3.4,<4.0"
 
 [[package]]
 name = "sap-ai-sdk-gen"
-version = "7.4.1"
+version = "7.5.0"
 description = "SAP Cloud SDK for AI (Python): generative AI SDK"
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "sap_ai_sdk_gen-7.4.1-py3-none-any.whl", hash = "sha256:15719941df1c1e521e558defa98d91a24d12a8417e1dd19e15ac293b044409a5"},
-    {file = "sap_ai_sdk_gen-7.4.1.tar.gz", hash = "sha256:8ee6354c270016cda553869043f2a1e13d144f59d8897f4aebb03913f7ee973b"},
+    {file = "sap_ai_sdk_gen-7.5.0-py3-none-any.whl", hash = "sha256:75ead1154b8e8c956f6875048f58cd2c4bae2becf08d9e88bdfe15a7d7e90b48"},
+    {file = "sap_ai_sdk_gen-7.5.0.tar.gz", hash = "sha256:31724cb3ab4b05a399d90933b6836991b1de1ef8bc44322da6a07d9ada939e49"},
 ]
 
 [package.dependencies]
@@ -4157,26 +4159,26 @@ aiobotocore = {version = ">=3.2.0", optional = true, markers = "extra == \"amazo
 boto3 = {version = ">=1.40.61", optional = true, markers = "extra == \"amazon\""}
 click = ">=8.1.7"
 dacite = ">=1.8.1"
-google-genai = {version = ">=2.23.0,<2.24.0", optional = true, markers = "extra == \"google\""}
+google-genai = {version = ">=2.31.0,<2.32.0", optional = true, markers = "extra == \"google\""}
 h11 = ">=0.16.0"
 httpx = ">=0.27.0"
 langchain = ">=1.4.0,<1.5.0"
-langchain-aws = {version = ">=1.7.0,<1.8.0", optional = true, markers = "extra == \"amazon\""}
+langchain-aws = {version = ">=1.9.0,<1.10.0", optional = true, markers = "extra == \"amazon\""}
 langchain-classic = ">=1.0.0,<1.1.0"
-langchain-google-genai = {version = ">=4.3.6,<4.3.7", optional = true, markers = "extra == \"google\""}
-langchain-openai = ">=1.6.0,<1.7.0"
+langchain-google-genai = {version = ">=4.4.0,<4.5.0", optional = true, markers = "extra == \"google\""}
+langchain-openai = ">=1.7.2,<1.8.0"
 langcodes = ">=3.5.1,<3.6.0"
-openai = ">=1.66.0"
+openai = ">=1.66.0,<3"
 overloading = "0.5.0"
 packaging = ">=23.2"
 pandas = ">=2.2.0"
 pydantic = ">=2.12,<3.0"
-sap-ai-sdk-core = ">=3.4.0"
+sap-ai-sdk-core = ">=3.5.0"
 
 [package.extras]
 all = ["sap-ai-sdk-gen[amazon,google]"]
-amazon = ["aiobotocore (>=3.2.0)", "boto3 (>=1.40.61)", "langchain-aws (>=1.7.0,<1.8.0)"]
-google = ["google-genai (>=2.23.0,<2.24.0)", "langchain-google-genai (>=4.3.6,<4.3.7)"]
+amazon = ["aiobotocore (>=3.2.0)", "boto3 (>=1.40.61)", "langchain-aws (>=1.9.0,<1.10.0)"]
+google = ["google-genai (>=2.31.0,<2.32.0)", "langchain-google-genai (>=4.4.0,<4.5.0)"]
 
 [[package]]
 name = "secretstorage"
@@ -4452,6 +4454,27 @@ files = [
     {file = "tomlkit-0.15.3-py3-none-any.whl", hash = "sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1"},
     {file = "tomlkit-0.15.3.tar.gz", hash = "sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81"},
 ]
+
+[[package]]
+name = "tqdm"
+version = "4.70.1"
+description = "Fast, Extensible Progress Meter"
+optional = false
+python-versions = ">=3.8"
+groups = ["main"]
+files = [
+    {file = "tqdm-4.70.1-py3-none-any.whl", hash = "sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73"},
+    {file = "tqdm-4.70.1.tar.gz", hash = "sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4"},
+]
+
+[package.dependencies]
+colorama = {version = "*", markers = "platform_system == \"Windows\""}
+
+[package.extras]
+discord = ["envwrap", "requests"]
+notebook = ["ipywidgets (>=6)"]
+slack = ["envwrap", "slack-sdk"]
+telegram = ["envwrap", "requests"]
 
 [[package]]
 name = "trove-classifiers"
@@ -5413,4 +5436,4 @@ cffi = ["cffi (>=2.1.0) ; platform_python_implementation != \"PyPy\""]
 [metadata]
 lock-version = "2.1"
 python-versions = "==3.14.*"
-content-hash = "a6fb19e42d0bef15866f5942b940a503ed4a983b9a6684f8d8ec91547260f172"
+content-hash = "bbcd08955a083d31fa83f3bc5d3e24968eea75f60fb0ff7a8abed611cd2efcc4"
