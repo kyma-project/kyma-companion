@@ -10,7 +10,8 @@
 #
 # Exit codes:
 #   0  downloaded and verified
-#   2  usage error, or missing/malformed expected digest (nothing is downloaded)
+#   2  usage error, missing/malformed expected digest, or an unusable --output (missing parent
+#      directory, a symlink, or an existing non-regular file); nothing is downloaded
 #   3  download failed
 #   4  digest mismatch
 #   5  no SHA-256 tool available
@@ -61,8 +62,16 @@ else
   die 5 "neither sha256sum nor shasum is available"
 fi
 
+# The destination must be a new or existing REGULAR file in an existing directory: "mv -f" onto a
+# directory (or a symlink to one) would put the payload inside it or outside the target path.
 out_dir="$(dirname -- "$output")"
-mkdir -p -- "$out_dir"
+[[ -d "$out_dir" ]] || die 2 "output directory does not exist: ${out_dir}"
+if [[ -L "$output" ]]; then
+  die 2 "refusing to write to a symlink: ${output}"
+fi
+if [[ -e "$output" && ! -f "$output" ]]; then
+  die 2 "output exists and is not a regular file: ${output}"
+fi
 tmp_dir="$(mktemp -d "${out_dir}/.download-verified.XXXXXX")"
 cleanup() { rm -rf -- "$tmp_dir"; }
 trap cleanup EXIT

@@ -19,8 +19,11 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        "${ACTION_PATH}/../../scripts/install-poetry.sh" --venv-dir "${RUNNER_TEMP}/ci-poetry"
-        echo "${RUNNER_TEMP}/ci-poetry/bin" >> "$GITHUB_PATH"
+        # Only a directory holding the single "poetry" symlink goes on PATH, not the venv bin
+        # (which also has python, pip, ...).
+        "${ACTION_PATH}/../../scripts/install-poetry.sh" \
+          --venv-dir "${RUNNER_TEMP}/ci-poetry" --link-dir "${RUNNER_TEMP}/ci-tools/poetry-bin"
+        echo "${RUNNER_TEMP}/ci-tools/poetry-bin" >> "$GITHUB_PATH"
 
     - name: Setup Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

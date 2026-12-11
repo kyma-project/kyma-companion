@@ -3,8 +3,8 @@
 # are verified on the PR branch before they are merged and become available via
 # the @main reference. It runs on pull_request only (no secrets, no
 # pull_request_target). Other pull_request workflows also use the path form,
-# but every pull_request_target workflow must use @main so that the action and
-# its pins come from the base repository, never from the PR checkout.
+# but every pull_request_target workflow must use @main so that the action
+# definition and its pins are read from the base repository.
 # Trigger: any change to a composite action under .github/actions/.
 
 name: "Test composite actions"
@@ -38,8 +38,25 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache-dependency-path: poetry.lock
 
-      - name: Verify Poetry is available
-        run: poetry --version
+      - name: Verify Poetry is pinned and the Poetry venv is not on PATH
+        run: |
+          pin="$(sed -n 's/^poetry==\([0-9][0-9.]*\).*/\1/p' .github/ci-tools/poetry-requirements.txt | head -n 1)"
+          if [ -z "$pin" ]; then echo "ERROR: no Poetry pin found"; exit 1; fi
+          expected="Poetry (version ${pin})"
+          poetry --version
+          # Whole-line match: "2.5.1" must not match "2.5.10".
+          poetry --version | grep -Fx -- "$expected"
+          [ "$(command -v poetry)" = "${RUNNER_TEMP}/ci-tools/poetry-bin/poetry" ]
+          for tool in pip python python3; do
+            resolved="$(command -v "$tool" || true)"
+            echo "${tool} -> ${resolved:-<not found>}"
+            case "$resolved" in
+              "${RUNNER_TEMP}/ci-poetry"* | "${RUNNER_TEMP}/ci-tools/poetry-bin"*)
+                echo "ERROR: ${tool} resolves into the Poetry directories"
+                exit 1
+                ;;
+            esac
+          done
 
   test-install-poetry-deps:
     name: Test install-poetry-deps action
@@ -87,10 +104,25 @@ jobs:
       - name: Run install-poetry
         uses: ./.github/actions/install-poetry
 
-      - name: Verify Poetry is available and pinned
+      - name: Verify Poetry is pinned and the Poetry venv is not on PATH
         run: |
+          pin="$(sed -n 's/^poetry==\([0-9][0-9.]*\).*/\1/p' .github/ci-tools/poetry-requirements.txt | head -n 1)"
+          if [ -z "$pin" ]; then echo "ERROR: no Poetry pin found"; exit 1; fi
+          expected="Poetry (version ${pin})"
           poetry --version
-          poetry --version | grep -F "$(sed -n 's/^poetry==\([0-9.]*\).*/\1/p' .github/ci-tools/poetry-requirements.txt)"
+          # Whole-line match: "2.5.1" must not match "2.5.10".
+          poetry --version | grep -Fx -- "$expected"
+          [ "$(command -v poetry)" = "${RUNNER_TEMP}/ci-tools/poetry-bin/poetry" ]
+          for tool in pip python python3; do
+            resolved="$(command -v "$tool" || true)"
+            echo "${tool} -> ${resolved:-<not found>}"
+            case "$resolved" in
+              "${RUNNER_TEMP}/ci-poetry"* | "${RUNNER_TEMP}/ci-tools/poetry-bin"*)
+                echo "ERROR: ${tool} resolves into the Poetry directories"
+                exit 1
+                ;;
+            esac
+          done
 
   test-setup-k3d-kubectl:
     name: Test setup-k3d and setup-kubectl actions
