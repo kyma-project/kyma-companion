@@ -2,8 +2,8 @@
 
 ##############################################################################
 # Offline tests for the digest verification helpers. They run the REAL scripts
-# against local file:// payloads (CI_DOWNLOAD_ALLOWED_PROTOCOLS is the test hook)
-# and assert that on a digest mismatch, a missing digest or a download failure
+# with a stub `curl` first on PATH that serves a local payload (no production test
+# hook exists: download-verified.sh always uses --proto =https), and assert that on a digest mismatch, a missing digest or a download failure
 # the job fails BEFORE the payload could be executed, and that nothing is left
 # at the destination path.
 #
@@ -60,8 +60,31 @@ assert_absent() {
   fi
 }
 
-export CI_DOWNLOAD_ALLOWED_PROTOCOLS="=https,file"
-url="file://${payload}"
+# Stub curl: serves $FIXTURE at --output (or -o), unless the URL contains "does-not-exist"
+# (then it fails like curl --fail does with a 404: exit 22).
+orig_path="$PATH"
+curl_stub="${work}/curl-stub"
+mkdir -p "$curl_stub"
+cat >"${curl_stub}/curl" <<'EOF'
+#!/bin/sh
+out=""
+prev=""
+last=""
+for a in "$@"; do
+  if [ "$prev" = "--output" ] || [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+  last="$a"
+done
+case "$last" in
+  *does-not-exist*) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
+esac
+cp "$FIXTURE" "$out"
+EOF
+chmod +x "${curl_stub}/curl"
+export FIXTURE="$payload"
+export PATH="${curl_stub}:${PATH}"
+url="https://example.invalid/payload.sh"
+missing_url="https://example.invalid/does-not-exist"
 
 # The destination directory must exist (the script does not create it).
 for d in out-mismatch out-msg out-empty out-noarg out-bad out-dlfail out-proto out-ok out-near-63 out-near-0 out-near-31; do
@@ -91,7 +114,7 @@ check "digest mismatch fails" 4 bash -c '"$1" --url "$2" --sha256 "$3" --output 
 assert_absent "mismatch: nothing left at destination" "${work}/out-mismatch/tool"
 assert_absent "mismatch: payload was not executed" "$marker"
 assert_equal "mismatch: no temp files left in the destination directory" "$(ls -A "${work}/out-mismatch")" ""
-check "download failure (temp dir cleanup)" 3 "$dl" --url "file://${work}/does-not-exist" --sha256 "$good_digest" --output "${work}/out-dlfail/tool"
+check "download failure (temp dir cleanup)" 3 "$dl" --url "$missing_url" --sha256 "$good_digest" --output "${work}/out-dlfail/tool"
 assert_equal "download failure: no temp files left in the destination directory" "$(ls -A "${work}/out-dlfail")" ""
 "$dl" --url "$url" --sha256 "$wrong_digest" --output "${work}/out-msg/tool" >"${work}/msg.log" 2>&1 || true
 check "mismatch message names both digests" 0 grep -q "expected ${wrong_digest}, got ${good_digest}" "${work}/msg.log"
@@ -114,12 +137,21 @@ assert_absent "missing digest: payload was not executed" "$marker"
 check "missing --sha256 argument fails" 2 "$dl" --url "$url" --output "${work}/out-noarg/tool"
 check "malformed digest fails" 2 "$dl" --url "$url" --sha256 "abc123" --output "${work}/out-bad/tool"
 
-check "download failure fails" 3 bash -c '"$1" --url "$2" --sha256 "$3" --output "$4" && "$4"' _ "$dl" "file://${work}/does-not-exist" "$good_digest" "${work}/out-dlfail/tool"
+check "download failure fails" 3 bash -c '"$1" --url "$2" --sha256 "$3" --output "$4" && "$4"' _ "$dl" "$missing_url" "$good_digest" "${work}/out-dlfail/tool"
 assert_absent "download failure: nothing left at destination" "${work}/out-dlfail/tool"
 assert_absent "download failure: payload was not executed" "$marker"
 
-check "non-https URL is refused by default" 3 env -u CI_DOWNLOAD_ALLOWED_PROTOCOLS "$dl" --url "$url" --sha256 "$good_digest" --output "${work}/out-proto/tool"
+# With the REAL curl (the stub is taken off PATH) non-HTTPS URLs are refused: --proto =https is
+# unconditional (there is no environment variable that widens it).
+check "non-https URL is refused (real curl)" 3 env PATH="$orig_path" "$dl" --url "file://${payload}" --sha256 "$good_digest" --output "${work}/out-proto/tool"
 assert_absent "non-https: nothing left at destination" "${work}/out-proto/tool"
+check "non-https URL is refused (real curl), also with a widening variable set" 3 env PATH="$orig_path" CI_DOWNLOAD_ALLOWED_PROTOCOLS="=https,file" "$dl" --url "file://${payload}" --sha256 "$good_digest" --output "${work}/out-proto/tool"
+assert_absent "non-https with the variable set: nothing left at destination" "${work}/out-proto/tool"
+if grep -q 'CI_DOWNLOAD_ALLOWED_PROTOCOLS' "$dl"; then
+  echo "  FAIL download-verified.sh still reads CI_DOWNLOAD_ALLOWED_PROTOCOLS"; failures=$((failures + 1))
+else
+  echo "  ok   download-verified.sh has no protocol override variable"
+fi
 
 check "matching digest succeeds and file is usable" 0 bash -c '"$1" --url "$2" --sha256 "$3" --output "$4" && "$4"' _ "$dl" "$url" "$good_digest" "${work}/out-ok/tool"
 if [[ -e "$marker" ]]; then echo "  ok   success: payload executed only after verification"; else echo "  FAIL success: payload not executed"; failures=$((failures + 1)); fi
@@ -179,7 +211,6 @@ done
 REAL_SHA256SUM="$(command -v sha256sum || true)"
 REAL_SHASUM="$(command -v shasum || true)"
 export REAL_SHA256SUM REAL_SHASUM
-export FIXTURE="$payload"
 export CURL_ARGS_LOG="${work}/curl-args.log"
 stub_url="https://example.invalid/tool"
 mkdir -p "${work}/out-stub"
@@ -187,7 +218,7 @@ export WATCH_OUTPUT="${work}/out-stub/tool"
 
 rm -f "$CURL_ARGS_LOG"
 check "stubbed download with matching digest succeeds (nothing at --output while hashing)" 0 \
-  env -u CI_DOWNLOAD_ALLOWED_PROTOCOLS PATH="${stub_dir}:${PATH}" "$dl" --url "$stub_url" --sha256 "$good_digest" --output "$WATCH_OUTPUT"
+  env PATH="${stub_dir}:${PATH}" "$dl" --url "$stub_url" --sha256 "$good_digest" --output "$WATCH_OUTPUT"
 assert_present "stubbed download: file installed after verification" "$WATCH_OUTPUT"
 
 # curl argv: -q first, --fail, https-only protocols, TLS 1.2+, and the URL after "--".
@@ -205,7 +236,7 @@ done
 rm -rf "${work}/out-stub"
 mkdir -p "${work}/out-stub"
 check "stubbed download with wrong digest: exit 4" 4 \
-  env -u CI_DOWNLOAD_ALLOWED_PROTOCOLS PATH="${stub_dir}:${PATH}" "$dl" --url "$stub_url" --sha256 "$wrong_digest" --output "$WATCH_OUTPUT"
+  env PATH="${stub_dir}:${PATH}" "$dl" --url "$stub_url" --sha256 "$wrong_digest" --output "$WATCH_OUTPUT"
 assert_absent "stubbed mismatch: nothing at destination" "$WATCH_OUTPUT"
 assert_equal "stubbed mismatch: no temp files left in the destination directory" "$(ls -A "${work}/out-stub")" ""
 unset WATCH_OUTPUT

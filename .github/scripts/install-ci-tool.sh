@@ -8,6 +8,9 @@
 # Usage:
 #   install-ci-tool.sh <k3d|kubectl> --bin-dir <dir> [--pins <file>] [--no-platform-check]
 #
+# The bin directory may only hold k3d and kubectl regular files (see below); anything else makes the
+# script fail before it downloads or installs anything.
+#
 # --no-platform-check exists only so the digests can be checked on a developer
 # machine; the downloaded linux/amd64 binary is then not executed.
 ##############################################################################
@@ -74,6 +77,46 @@ esac
 
 # Reject anything that could change the URL structure.
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid ${tool} version: ${version}"
+
+# The bin directory is put on PATH AHEAD of the system directories, so it must contain nothing but
+# the tools this script manages. A pre-existing directory (a stale or planted runner temp dir) is
+# only accepted if every entry is a regular file named k3d or kubectl; the one that is NOT being
+# installed now must also still match its pinned digest, because it stays in the directory.
+if [[ -L "$bin_dir" ]]; then
+  die "refusing to use a symlink as the bin directory: ${bin_dir}"
+fi
+if [[ -e "$bin_dir" ]]; then
+  [[ -d "$bin_dir" ]] || die "bin directory exists and is not a directory: ${bin_dir}"
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash_cmd=(sha256sum)
+  elif command -v shasum >/dev/null 2>&1; then
+    hash_cmd=(shasum -a 256)
+  else
+    die "neither sha256sum nor shasum is available"
+  fi
+  entries="$(find "$bin_dir" -mindepth 1 -maxdepth 1 -print)" || die "cannot list ${bin_dir}"
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] || continue
+    name="${entry##*/}"
+    case "$name" in
+      k3d | kubectl) ;;
+      *) die "unexpected entry in ${bin_dir}: ${name} (only k3d and kubectl are allowed there)" ;;
+    esac
+    if [[ -L "$entry" || ! -f "$entry" ]]; then
+      die "unexpected entry in ${bin_dir}: ${name} is not a regular file"
+    fi
+    if [[ "$name" != "$tool" ]]; then
+      case "$name" in
+        k3d) other_pin="$(pin K3D_LINUX_AMD64_SHA256)" ;;
+        *) other_pin="$(pin KUBECTL_LINUX_AMD64_SHA256)" ;;
+      esac
+      other_pin="$(printf '%s' "$other_pin" | tr 'A-F' 'a-f')"
+      other_actual="$("${hash_cmd[@]}" "$entry" | awk '{print $1}')"
+      [[ "$other_actual" == "$other_pin" ]] \
+        || die "${entry} does not match its pinned SHA-256 (expected ${other_pin}, got ${other_actual})"
+    fi
+  done <<<"$entries"
+fi
 
 mkdir -p -- "$bin_dir"
 "${script_dir}/download-verified.sh" --url "$url" --sha256 "$sha256" --output "${bin_dir}/${tool}"

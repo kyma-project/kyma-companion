@@ -16,8 +16,9 @@
 #   4  digest mismatch
 #   5  no SHA-256 tool available
 #
-# Test hook: CI_DOWNLOAD_ALLOWED_PROTOCOLS overrides curl's --proto value
-# (default "=https"). Only the tests under .github/scripts/tests set it.
+# Only HTTPS is ever used (curl --proto =https --proto-redir =https): there is deliberately no
+# way to widen it by environment variable. The tests under .github/scripts/tests put a stub
+# curl first on PATH instead.
 ##############################################################################
 
 set -o nounset
@@ -79,7 +80,7 @@ trap cleanup EXIT
 payload="${tmp_dir}/payload"
 # -q must be the first argument: it makes curl ignore any ~/.curlrc on the runner.
 if ! curl -q --fail --silent --show-error --location \
-  --proto "${CI_DOWNLOAD_ALLOWED_PROTOCOLS:-=https}" --proto-redir "=https" --tlsv1.2 \
+  --proto "=https" --proto-redir "=https" --tlsv1.2 \
   --retry 3 --retry-connrefused --connect-timeout 20 --max-time 300 \
   --output "$payload" -- "$url"; then
   die 3 "download failed: ${url}"
