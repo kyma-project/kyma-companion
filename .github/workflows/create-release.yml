@@ -214,7 +214,7 @@ jobs:
 
       - name: Install requirements
         run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
+          pip install --require-hashes --only-binary=:all: -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       # The check runs are created by release-unit-tests.yaml (push to release-**).
       # The script fails after TIMEOUT if a check run does not exist (e.g. the head commit
@@ -332,7 +332,7 @@ jobs:
 
       - name: Install requirements
         run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
+          pip install --require-hashes --only-binary=:all: -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       - name: wait for build companion
         env:
