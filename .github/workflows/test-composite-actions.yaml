@@ -2,9 +2,14 @@
 # It calls them via path (./.github/actions/...) so that changes to the actions
 # are verified on the PR branch before they are merged and become available via
 # the @main reference. It runs on pull_request only (no secrets, no
-# pull_request_target). Other pull_request workflows also use the path form,
-# but every pull_request_target workflow must use @main so that the action
-# definition and its pins are read from the base repository.
+# pull_request_target).
+# Which workflows use which form of the install actions:
+#   - local path (the action definition comes from the PR checkout): unit-test, lint-code,
+#     pull-lint-doc-indexer, pull-lint-tests-blackbox and release-unit-tests;
+#   - @main (the action definition and its pins are read from the base repository): the two
+#     pull_request_target workflows pull-integration-test and pull-tests-doc-indexer, the
+#     reusable workflows evaluation-test-reusable and e2e-tests-doc-indexer-reusable, and
+#     create-release.
 # Trigger: any change to a composite action under .github/actions/, to the scripts they call
 # (.github/scripts/) or to the pins (.github/ci-tools/).
 
@@ -181,6 +186,7 @@ jobs:
           helm list -n redis
           helm list -n redis -o json | jq -e --arg chart "redis-stack-${chart_pin}" '.[] | select(.name == "redis-stack" and .chart == $chart and .status == "deployed")'
           kubectl rollout status deployment/redis-stack -n redis --timeout=120s
-          # The action must not register the chart repository.
-          repos="$(helm repo list 2>/dev/null || true)"
-          if grep -q '^redis-stack[[:space:]]' <<<"$repos"; then echo "ERROR: the redis-stack chart repository was added"; exit 1; fi
+          # The action must not register the chart repository: Helm keeps registered repositories
+          # in this file, which does not exist (or has no redis-stack entry) when none was added.
+          repo_file="$(helm env HELM_REPOSITORY_CONFIG)"
+          if [ -f "$repo_file" ] && grep -q 'redis-stack' "$repo_file"; then echo "ERROR: the redis-stack chart repository was added"; exit 1; fi
