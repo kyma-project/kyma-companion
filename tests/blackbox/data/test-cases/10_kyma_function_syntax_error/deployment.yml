@@ -16,7 +16,7 @@ metadata:
   name: my-function-0
   namespace: test-function-10
 spec:
-  runtime: nodejs20
+  runtime: nodejs24
   scaleConfig:
     minReplicas: 1
     maxReplicas: 2
