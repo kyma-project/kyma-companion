@@ -90,6 +90,19 @@
       ]
     },
     {
+      "description": "The wolfi-base digest changes daily, so a 4-day release age is never reached.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "cgr.dev/chainguard/wolfi-base"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "minimumReleaseAge": "0 days"
+    },
+    {
       "matchDatasources": [
         "apk"
       ],

@@ -26,17 +26,17 @@
 # credit). wolfi-base is free and needs no registry account.
 #
 # Version pins: Wolfi is a rolling distribution with only a "latest" tag, so
-# the base image is pinned by digest (WOLFI_BASE_DIGEST); the packages apk
-# installs on top are the newest in the Wolfi repository at build time, and
-# the glibc version check below fails the build if that ever regresses
-# below GLIBC_MIN. PYTHON_VERSION picks the source tarball; the ADD below
+# the base image is pinned by digest, written literally in the FROM line below
+# (":latest" is kept for readability and is ignored while a digest is given).
+# A Renovate digest PR updates it. The packages apk installs on top are the
+# newest in the Wolfi repository at build time, and the glibc version check
+# below fails the build if that ever regresses below GLIBC_MIN.
+# PYTHON_VERSION picks the source tarball; the ADD below
 # carries the SHA-256 of the tarball it downloads, so a version bump means
 # changing the ARG and the checksum together.
 
-ARG WOLFI_BASE_DIGEST=sha256:94fa13e26d449f7d78dbcd02d12ea37a0da80d24fcc3e1f17b95d515dec607a7
-
 # --- Stage 1: builder ---------------------------------------------------------
-FROM cgr.dev/chainguard/wolfi-base:latest@${WOLFI_BASE_DIGEST} AS builder
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:94fa13e26d449f7d78dbcd02d12ea37a0da80d24fcc3e1f17b95d515dec607a7 AS builder
 
 ARG PYTHON_VERSION=3.14.10
 ARG GLIBC_MIN=2.44
@@ -207,7 +207,7 @@ COPY pyproject.toml poetry.lock ./
 #                                   public API and stay.
 #    strip removes debug symbols from every shared object in the venv;
 #    wheels on PyPI ship unstripped.
-RUN python3 -m pip install --no-cache-dir "poetry>=2.1" \
+RUN python3 -m pip install --no-cache-dir poetry==2.5.1 \
   && poetry config virtualenvs.in-project true \
   && poetry install --only main --no-interaction --no-ansi \
   && rm -rf ~/.config/pypoetry ~/.cache/pypoetry ~/.cache/pip \
