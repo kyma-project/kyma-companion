@@ -12,7 +12,7 @@ metadata:
   namespace: test-function-11
 spec:
   replicas: 0
-  runtime: nodejs20
+  runtime: nodejs24
   source:
     inline:
       source: |
