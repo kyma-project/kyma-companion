@@ -1,6 +1,5 @@
-# The download guard and the tests of the CI install scripts. They only use actions/checkout, so
-# they are kept apart from lint-workflows.yml so that a startup failure of that workflow (it runs the
-# third-party rhysd/actionlint action) cannot also prevent these checks from running.
+# The download guard, the requirements lint and the tests of the CI install scripts. They run in their
+# own workflow because lint-workflows.yml currently fails to start on every run.
 
 name: Check CI downloads
 
@@ -14,11 +13,22 @@ on:
       - ".github/actions/**"
       - ".github/scripts/**"
       - ".github/ci-tools/**"
+      - "scripts/python/wait-for-commit-check/**"
+  push:
+    branches:
+      - "main"
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/scripts/**"
+      - ".github/ci-tools/**"
+      - "scripts/python/wait-for-commit-check/**"
 
 jobs:
   download-guard:
     name: Check remote downloads are digest-verified
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: none
@@ -26,15 +36,18 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Proves the guard (a heuristic lint, not a security boundary) flags curl|bash-style
-      # installers, moving branches and latest selectors, and does not flag the digest-verified pattern.
+      # installers, moving branches, latest selectors and helm outside the verified installer, and
+      # does not flag the digest-verified pattern.
       - name: Self-test the guard
         run: .github/scripts/check-workflow-downloads.sh --self-test
 
       # The guard must fail closed: an unreadable or missing file, a missing or failing awk and
-      # an empty file list must produce an error, never "OK".
-      - name: Test that the guard fails closed
+      # an empty file list must produce an error, never "OK". It also tests what the default scan covers.
+      - name: Test that the guard fails closed and what it scans
         run: .github/scripts/tests/test-check-workflow-downloads.sh
 
       - name: Check workflows, actions and CI scripts
@@ -53,3 +66,25 @@ jobs:
       # anything; "helm repo add" and repository chart references must never be used.
       - name: Test Helm chart installer
         run: .github/scripts/tests/test-install-helm-chart.sh
+
+      # Static checks of the hash-pinned requirements: flags on every "pip install -r", hashes on every
+      # requirement, the Poetry pin against every poetry.lock header, .in against .txt.
+      - name: Check the pinned requirements
+        run: .github/scripts/check-ci-requirements.sh
+
+      - name: Test the requirements lint
+        run: .github/scripts/tests/test-check-ci-requirements.sh
+
+      # The hashed requirements files must install with pip: this resolves every pin and compares the
+      # file hashes with PyPI (nothing is installed).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Dry-run install of the hash-pinned requirements
+        run: |
+          python -m pip install --dry-run --disable-pip-version-check --require-hashes --only-binary=:all: \
+            -r scripts/python/wait-for-commit-check/requirements.txt
+          python -m pip install --dry-run --disable-pip-version-check --require-hashes --only-binary=:all: \
+            -r .github/ci-tools/poetry-requirements.txt
