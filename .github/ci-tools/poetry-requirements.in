@@ -1,0 +1,23 @@
+# Poetry used by CI (the ONE place the version is chosen).
+#
+# poetry-requirements.txt is generated from this file and holds SHA-256 hashes for Poetry and ALL of
+# its transitive dependencies. CI installs it with `pip install --require-hashes --only-binary=:all:`
+# into a dedicated virtualenv (see .github/scripts/install-poetry.sh).
+#
+# Cooldown: the file is resolved with `--exclude-newer 2026-12-04T00:00:00Z`, so no package in it
+# was uploaded to PyPI after that moment. The cutoff is the later of (a) seven days before the day the
+# file was generated (2026-12-11) and (b) the PyPI upload date of the pinned Poetry release (Poetry
+# 2.5.1: 2026-09-20). A freshly uploaded (possibly compromised) release is thus never pinned the
+# day it appears. If Poetry's own requirements are newer than the cutoff, keep the current pins.
+#
+# How to bump Poetry (run from this directory, in a throwaway virtualenv with `uv` installed):
+#   1. Edit the version below (keep it equal to the version in the repo's poetry.lock headers; the
+#      check-ci-requirements.sh lint fails when they differ).
+#   2. Pick the cutoff: the later of "today minus 7 days" and the PyPI upload date of the new Poetry
+#      version (https://pypi.org/pypi/poetry/<version>/json, "upload_time_iso_8601").
+#   3. uv pip compile poetry-requirements.in --universal --python-version 3.10 --generate-hashes \
+#        --exclude-newer <cutoff> -o poetry-requirements.txt
+#      (run it with exactly this -o so that the command in the generated header stays correct)
+#   4. Update the cutoff and the generation date in the comment above, review the diff of
+#      poetry-requirements.txt and open a PR.
+poetry==2.5.1

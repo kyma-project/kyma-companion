@@ -1,0 +1,21 @@
+name: "Setup Redis stack (digest-verified Helm chart)"
+description: >-
+  Install the Redis stack Helm chart version pinned in .github/ci-tools/pins.env as release
+  "redis-stack" in the "redis" namespace (auth disabled, waits until ready). The chart archive is
+  downloaded from a fixed-version release URL and its SHA-256 is verified against the committed
+  digest before helm sees it; no chart repository is added. Needs helm, a reachable cluster and
+  an existing "redis" namespace. Fails on download failure, missing digest or mismatch.
+
+# Maintainers: version and digest live in .github/ci-tools/pins.env (bump instructions are there).
+# The action is intentionally input-free so the chart cannot be overridden from a workflow.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install Redis stack chart
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        "${ACTION_PATH}/../../scripts/install-helm-chart.sh" redis-stack \
+          --release redis-stack --namespace redis -- --wait --set auth.enabled=false

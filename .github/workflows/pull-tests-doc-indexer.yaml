@@ -46,9 +46,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: kyma-project/kyma-companion/.github/actions/install-poetry@main
 
       - name: Install dependencies
         working-directory: ./doc_indexer

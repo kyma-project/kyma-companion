@@ -1,8 +1,17 @@
 # This workflow tests the composite actions defined in .github/actions/.
-# It is the only workflow that calls actions via path (./.github/actions/...)
-# rather than @main, so that changes to the actions can be verified on a
-# branch before they are merged and become available via the @main reference.
-# Trigger: any change to a composite action under .github/actions/.
+# It calls them via path (./.github/actions/...) so that changes to the actions
+# are verified on the PR branch before they are merged and become available via
+# the @main reference. It runs on pull_request only (no secrets, no
+# pull_request_target).
+# Which workflows use which form of the install actions:
+#   - local path (the action definition comes from the PR checkout): unit-test, lint-code,
+#     pull-lint-doc-indexer, pull-lint-tests-blackbox and release-unit-tests;
+#   - @main (the action definition and its pins are read from the base repository): the two
+#     pull_request_target workflows pull-integration-test and pull-tests-doc-indexer, the
+#     reusable workflows evaluation-test-reusable and e2e-tests-doc-indexer-reusable, and
+#     create-release.
+# Trigger: any change to a composite action under .github/actions/, to the scripts they call
+# (.github/scripts/) or to the pins (.github/ci-tools/).
 
 name: "Test composite actions"
 
@@ -12,6 +21,8 @@ on:
       - main
     paths:
       - ".github/actions/**"
+      - ".github/scripts/**"
+      - ".github/ci-tools/**"
 
 permissions: read-all
 
@@ -33,8 +44,25 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache-dependency-path: poetry.lock
 
-      - name: Verify Poetry is available
-        run: poetry --version
+      - name: Verify Poetry is pinned and the Poetry venv is not on PATH
+        run: |
+          pin="$(sed -n 's/^poetry==\([0-9][0-9.]*\).*/\1/p' .github/ci-tools/poetry-requirements.txt | head -n 1)"
+          if [ -z "$pin" ]; then echo "ERROR: no Poetry pin found"; exit 1; fi
+          expected="Poetry (version ${pin})"
+          poetry --version
+          # Whole-line match: "2.5.1" must not match "2.5.10".
+          poetry --version | grep -Fx -- "$expected"
+          [ "$(command -v poetry)" = "${RUNNER_TEMP}/ci-tools/poetry-bin/poetry" ]
+          for tool in pip python python3; do
+            resolved="$(command -v "$tool" || true)"
+            echo "${tool} -> ${resolved:-<not found>}"
+            case "$resolved" in
+              "${RUNNER_TEMP}/ci-poetry"* | "${RUNNER_TEMP}/ci-tools/poetry-bin"*)
+                echo "ERROR: ${tool} resolves into the Poetry directories"
+                exit 1
+                ;;
+            esac
+          done
 
   test-install-poetry-deps:
     name: Test install-poetry-deps action
@@ -62,3 +90,103 @@ jobs:
       - name: Verify installation
         working-directory: tests/blackbox
         run: poetry run python --version
+
+  test-install-poetry:
+    name: Test install-poetry action
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Extract Python version
+        id: python-version
+        run: ./scripts/shell/extract-python-version.sh
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Run install-poetry
+        uses: ./.github/actions/install-poetry
+
+      - name: Verify Poetry is pinned and the Poetry venv is not on PATH
+        run: |
+          pin="$(sed -n 's/^poetry==\([0-9][0-9.]*\).*/\1/p' .github/ci-tools/poetry-requirements.txt | head -n 1)"
+          if [ -z "$pin" ]; then echo "ERROR: no Poetry pin found"; exit 1; fi
+          expected="Poetry (version ${pin})"
+          poetry --version
+          # Whole-line match: "2.5.1" must not match "2.5.10".
+          poetry --version | grep -Fx -- "$expected"
+          [ "$(command -v poetry)" = "${RUNNER_TEMP}/ci-tools/poetry-bin/poetry" ]
+          for tool in pip python python3; do
+            resolved="$(command -v "$tool" || true)"
+            echo "${tool} -> ${resolved:-<not found>}"
+            case "$resolved" in
+              "${RUNNER_TEMP}/ci-poetry"* | "${RUNNER_TEMP}/ci-tools/poetry-bin"*)
+                echo "ERROR: ${tool} resolves into the Poetry directories"
+                exit 1
+                ;;
+            esac
+          done
+
+  test-setup-k3d-kubectl:
+    name: Test setup-k3d and setup-kubectl actions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run setup-kubectl
+        uses: ./.github/actions/setup-kubectl
+
+      - name: Run setup-k3d
+        uses: ./.github/actions/setup-k3d
+
+      - name: Verify the pinned tools are available
+        run: |
+          k3d_pin="$(sed -n 's/^K3D_VERSION=//p' .github/ci-tools/pins.env)"
+          kubectl_pin="$(sed -n 's/^KUBECTL_VERSION=//p' .github/ci-tools/pins.env)"
+          if [ -z "$k3d_pin" ] || [ -z "$kubectl_pin" ]; then echo "ERROR: no k3d/kubectl pin found"; exit 1; fi
+          kubectl version --client
+          k3d version
+          # Whole-line matches: "v5.9.0" must not match "v5.9.01".
+          k3d version | grep -Fx -- "k3d version ${k3d_pin}"
+          kubectl version --client | grep -Fx -- "Client Version: ${kubectl_pin}"
+          [ "$(command -v k3d)" = "${RUNNER_TEMP}/ci-tools/bin/k3d" ]
+          [ "$(command -v kubectl)" = "${RUNNER_TEMP}/ci-tools/bin/kubectl" ]
+
+  test-setup-redis-stack:
+    name: Test setup-redis-stack action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run setup-kubectl
+        uses: ./.github/actions/setup-kubectl
+
+      - name: Run setup-k3d
+        uses: ./.github/actions/setup-k3d
+
+      - name: Create k3d cluster
+        run: k3d cluster create redis-action-test --agents=1
+
+      - name: Create redis namespace
+        run: kubectl create namespace redis
+
+      - name: Run setup-redis-stack
+        uses: ./.github/actions/setup-redis-stack
+
+      - name: Verify the pinned chart is installed and Redis is ready
+        run: |
+          chart_pin="$(sed -n 's/^REDIS_STACK_CHART_VERSION=//p' .github/ci-tools/pins.env)"
+          if [ -z "$chart_pin" ]; then echo "ERROR: no chart pin found"; exit 1; fi
+          helm list -n redis
+          helm list -n redis -o json | jq -e --arg chart "redis-stack-${chart_pin}" '.[] | select(.name == "redis-stack" and .chart == $chart and .status == "deployed")'
+          kubectl rollout status deployment/redis-stack -n redis --timeout=120s
+          # The action must not register the chart repository: Helm keeps registered repositories
+          # in this file, which does not exist (or has no redis-stack entry) when none was added.
+          repo_file="$(helm env HELM_REPOSITORY_CONFIG)"
+          if [ -f "$repo_file" ] && grep -q 'redis-stack' "$repo_file"; then echo "ERROR: the redis-stack chart repository was added"; exit 1; fi

@@ -111,9 +111,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: kyma-project/kyma-companion/.github/actions/install-poetry@main
 
       - name: Install dependencies
         run: poetry install --with dev
@@ -162,9 +160,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: kyma-project/kyma-companion/.github/actions/install-poetry@main
 
       - name: Install dependencies
         working-directory: ./doc_indexer
@@ -218,7 +214,7 @@ jobs:
 
       - name: Install requirements
         run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
+          pip install --require-hashes --only-binary=:all: -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       # The check runs are created by release-unit-tests.yaml (push to release-**).
       # The script fails after TIMEOUT if a check run does not exist (e.g. the head commit
@@ -336,7 +332,7 @@ jobs:
 
       - name: Install requirements
         run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
+          pip install --require-hashes --only-binary=:all: -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       - name: wait for build companion
         env:

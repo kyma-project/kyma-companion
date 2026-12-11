@@ -1,14 +1,10 @@
 name: "Setup Python and Poetry"
-description: "Install Poetry via pipx, then setup Python with Poetry cache"
+description: "Install hash-pinned Poetry (see install-poetry), then setup Python with Poetry cache"
 
 inputs:
   python-version:
     description: "Python version to install"
     required: true
-  poetry-version:
-    description: "Poetry version to install (default: latest)"
-    required: false
-    default: ""
   cache-dependency-path:
     description: "Path to poetry.lock used for cache key (default: **/poetry.lock)"
     required: false
@@ -17,17 +13,17 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # The Poetry version is pinned (with hashes) in .github/ci-tools/poetry-requirements.txt.
     - name: Install Poetry
       shell: bash
       env:
-        POETRY_VERSION: ${{ inputs.poetry-version }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        if [ -n "$POETRY_VERSION" ]; then
-          pipx install "poetry==$POETRY_VERSION"
-        else
-          pipx install poetry
-        fi
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        # Only a directory holding the single "poetry" symlink goes on PATH, not the venv bin
+        # (which also has python, pip, ...).
+        "${ACTION_PATH}/../../scripts/install-poetry.sh" \
+          --venv-dir "${RUNNER_TEMP}/ci-poetry" --link-dir "${RUNNER_TEMP}/ci-tools/poetry-bin"
+        echo "${RUNNER_TEMP}/ci-tools/poetry-bin" >> "$GITHUB_PATH"
 
     - name: Setup Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
