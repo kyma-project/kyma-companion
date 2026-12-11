@@ -7,6 +7,7 @@ Covers:
 - build_kyma_a2a_app() factory
 """
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -19,11 +20,19 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from agents.kyma.react_agent import UINavigationContext
-from routers.kyma_agent_a2a import KymaAgentExecutor, _build_human_content, build_kyma_a2a_app
+from routers.kyma_agent_a2a import KymaAgentExecutor, _build_human_content, _get_cluster_id, build_kyma_a2a_app
+from services.k8s import K8sAuthHeaders
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _fake_k8s_client() -> MagicMock:
+    """Return a mocked K8sClient whose API server URL is parseable, as a real client's would be."""
+    client = MagicMock()
+    client.get_api_server.return_value = "https://api.c-1234.kyma.example.com"
+    return client
 
 
 def _make_request_context(
@@ -94,6 +103,129 @@ class TestKymaAgentExecutorExecute:
         return EventQueueLegacy()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "url, domains, expected_message",
+        [
+            ("http://api.example.com", ["example.com"], "https scheme"),
+            ("https://attacker.invalid", ["example.com"], "not allowed"),
+            ("https://api.example.com", [], "not allowed"),
+            ("https://deceptiveexample.com", ["example.com"], "not allowed"),
+            ("https://api.example.com.", ["example.com"], "not allowed"),
+            ("https://api.example.com/?", ["example.com"], "not allowed"),
+            ("https://[::1%25lo0.example.com]", ["example.com"], "not allowed"),
+            ("https://10.0.0.8", ["0.0.8"], "not allowed"),
+            ("https://evil.com\uff3bx.example.com", ["example.com"], "not allowed"),
+        ],
+    )
+    async def test_decrypted_destination_rejected_before_cluster_side_effects(
+        self, executor, event_queue, url, domains, expected_message, monkeypatch
+    ):
+        """Real decrypt/model and constructor boundaries reject caller URLs without cluster IO."""
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", domains)
+        ctx = _make_request_context(
+            metadata={
+                "x-session-id": "synthetic-session",
+                "x-encrypted-key": "synthetic-key",
+                "x-client-iv": "synthetic-iv",
+                "x-target-cluster-encrypted": "synthetic-envelope",
+            }
+        )
+        payload = json.dumps(
+            {
+                "x-cluster-url": url,
+                "x-cluster-certificate-authority-data": "c3ludGhldGlj",
+                "x-k8s-authorization": "synthetic-token",
+                "allowed_domains": ["attacker.invalid", "deceptiveexample.com", "example.com"],
+                "ALLOWED_K8S_DOMAINS": ["attacker.invalid"],
+            }
+        )
+        with (
+            patch("routers.kyma_agent_a2a.init_config"),
+            patch("routers.kyma_agent_a2a.Redis"),
+            patch("routers.kyma_agent_a2a.EncryptionCache"),
+            patch("routers.common.KeyStore"),
+            patch("routers.common.Encryption") as encryption,
+            patch("routers.kyma_agent_a2a.DataSanitizer"),
+            patch("services.k8s.tempfile.NamedTemporaryFile") as files,
+            patch("services.k8s.ssl.create_default_context") as tls,
+            patch("services.k8s.client.api_client.ApiClient") as transport,
+            patch("services.k8s.aiohttp.ClientSession") as session,
+            patch("routers.kyma_agent_a2a.KymaReActAgent") as agent,
+            patch("routers.kyma_agent_a2a.load_conversation_history", new_callable=AsyncMock) as history,
+        ):
+            encryption.return_value.decrypt = AsyncMock(return_value=payload)
+            with pytest.raises(InvalidParamsError) as error:
+                await executor.execute(ctx, event_queue)
+            # Same client-error mapping as the REST path (422); the cause proves it was a policy rejection.
+            assert isinstance(error.value.__cause__, ValueError)
+            assert expected_message in str(error.value.__cause__)
+            assert expected_message in str(error.value)
+            for side_effect in (files, tls, transport, session, agent, history):
+                side_effect.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "url, domains",
+        [
+            ("https://api.example.com", ["example.com"]),
+            ("HTTPS://API.EXAMPLE.COM", ["example.com"]),
+            ("https://api.example.com.", ["example.com."]),
+            # A single-label host has no second DNS label for the cluster id and must not raise IndexError.
+            ("https://localhost", ["localhost"]),
+        ],
+    )
+    async def test_decrypted_allowed_destination_reaches_agent(
+        self, executor, event_queue, url, domains, monkeypatch, tmp_path
+    ):
+        """An allowed URL passes the real K8sClient policy and reaches the (mocked) agent without network access."""
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", domains)
+        ctx = _make_request_context(
+            metadata={
+                "x-session-id": "synthetic-session",
+                "x-encrypted-key": "synthetic-key",
+                "x-client-iv": "synthetic-iv",
+                "x-target-cluster-encrypted": "synthetic-envelope",
+            }
+        )
+        payload = json.dumps(
+            {
+                "x-cluster-url": url,
+                "x-cluster-certificate-authority-data": "c3ludGhldGlj",
+                "x-k8s-authorization": "synthetic-token",
+            }
+        )
+        with (
+            patch("routers.kyma_agent_a2a.init_config") as config,
+            patch("routers.kyma_agent_a2a.Redis"),
+            patch("routers.kyma_agent_a2a.EncryptionCache"),
+            patch("routers.common.KeyStore"),
+            patch("routers.common.Encryption") as encryption,
+            patch("routers.kyma_agent_a2a.DataSanitizer"),
+            patch("services.k8s.tempfile.NamedTemporaryFile") as files,
+            patch("services.k8s.ssl.create_default_context", return_value=None),
+            patch("routers.kyma_agent_a2a._ModelsRegistry") as models,
+            patch("routers.kyma_agent_a2a._SearchToolRegistry") as search_registry,
+            patch("routers.kyma_agent_a2a.KymaReActAgent") as agent_cls,
+            patch("routers.kyma_agent_a2a.load_conversation_history", new_callable=AsyncMock) as history,
+            patch("routers.kyma_agent_a2a.save_conversation_history", new_callable=AsyncMock),
+        ):
+            files.return_value.__enter__.return_value.name = str(tmp_path / "synthetic-ca.pem")
+            config.return_value = MagicMock(sanitization_config=None)
+            encryption.return_value.decrypt = AsyncMock(return_value=payload)
+            models.return_value = MagicMock(models={})
+            search_registry.return_value = MagicMock(tool=MagicMock())
+            history.return_value = []
+            agent_cls.return_value.ainvoke = AsyncMock(return_value="synthetic answer")
+
+            await executor.execute(ctx, event_queue)
+
+        agent_cls.assert_called_once()
+        assert agent_cls.call_args.kwargs["k8s_client"].get_api_server() == url
+        event = await event_queue.dequeue_event()
+        assert isinstance(event, Message)
+        assert event.parts[0].text == "synthetic answer"
+
+    @pytest.mark.asyncio
     async def test_raises_invalid_params_when_message_is_none(self, executor, event_queue):
         """Execute should raise InvalidParamsError when message is None."""
         ctx = MagicMock(spec=RequestContext)
@@ -114,8 +246,14 @@ class TestKymaAgentExecutorExecute:
             await executor.execute(ctx, event_queue)
 
     @pytest.mark.asyncio
-    async def test_happy_path_enqueues_message(self, executor, event_queue):
+    async def test_happy_path_enqueues_message(self, executor, event_queue, monkeypatch):
         """Execute should enqueue a Message with the agent's answer."""
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", ["example.com"])
+        auth_headers = K8sAuthHeaders(
+            x_cluster_url="https://api.example.com",
+            x_cluster_certificate_authority_data="Y2E=",
+            x_k8s_authorization="Bearer test-token",
+        )
         ctx = _make_request_context(
             text="list all namespaces",
             metadata={
@@ -149,9 +287,9 @@ class TestKymaAgentExecutorExecute:
             mock_config.return_value = MagicMock(sanitization_config=None)
             mock_redis_cls.return_value = MagicMock()
             mock_enc_cls.return_value = MagicMock()
-            mock_headers.return_value = MagicMock()
+            mock_headers.return_value = auth_headers
             mock_sanitizer_cls.return_value = MagicMock()
-            mock_k8s_cls.return_value = MagicMock()
+            mock_k8s_cls.return_value = _fake_k8s_client()
             mock_models_cls.return_value = MagicMock(models={})
             mock_search_registry_cls.return_value = MagicMock(tool=MagicMock())
             mock_load.return_value = []
@@ -161,6 +299,9 @@ class TestKymaAgentExecutorExecute:
             mock_agent_cls.return_value = mock_agent_instance
 
             await executor.execute(ctx, event_queue)
+            mock_k8s_cls.assert_called_once_with(
+                k8s_auth_headers=auth_headers, data_sanitizer=mock_sanitizer_cls.return_value
+            )
 
         event = await event_queue.dequeue_event()
         assert isinstance(event, Message)
@@ -184,6 +325,49 @@ class TestKymaAgentExecutorExecute:
             "tool_call_count": 0,
             "tool_call_counts": {},
         }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("cluster_url", "validation_error"),
+        [
+            ("https://api.disallowed.com", "is not allowed"),
+            ("http://api.example.com", "https scheme"),
+        ],
+    )
+    async def test_rejects_invalid_cluster_url_before_client_creation(
+        self, executor, event_queue, monkeypatch, cluster_url, validation_error
+    ):
+        """The executor validates decrypted credentials itself, before any client or agent is created.
+
+        K8sClient is mocked here, so this proves the check does not depend on the client constructor.
+        """
+        monkeypatch.setattr("services.k8s.ALLOWED_K8S_DOMAINS", ["example.com"])
+        auth_headers = K8sAuthHeaders(
+            x_cluster_url=cluster_url,
+            x_cluster_certificate_authority_data="Y2E=",
+            x_k8s_authorization="Bearer test-token",
+        )
+        ctx = _make_request_context()
+
+        with (
+            patch("routers.kyma_agent_a2a.init_config"),
+            patch("routers.kyma_agent_a2a.Redis"),
+            patch("routers.kyma_agent_a2a.EncryptionCache"),
+            patch(
+                "routers.kyma_agent_a2a.get_k8s_auth_headers_from_encrypted_payload",
+                new_callable=AsyncMock,
+                return_value=auth_headers,
+            ),
+            patch("routers.kyma_agent_a2a.K8sClient") as mock_k8s_cls,
+            patch("routers.kyma_agent_a2a.KymaReActAgent") as mock_agent_cls,
+        ):
+            with pytest.raises(InvalidParamsError) as exc_info:
+                await executor.execute(ctx, event_queue)
+
+            assert isinstance(exc_info.value.__cause__, ValueError)
+            assert validation_error in str(exc_info.value.__cause__)
+            mock_k8s_cls.assert_not_called()
+            mock_agent_cls.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_raises_internal_error_on_k8s_client_error(self, executor, event_queue):
@@ -251,7 +435,7 @@ class TestKymaAgentExecutorExecute:
                 "routers.kyma_agent_a2a.get_k8s_auth_headers_from_encrypted_payload", new_callable=AsyncMock
             ) as mock_headers,
             patch("routers.kyma_agent_a2a.DataSanitizer"),
-            patch("routers.kyma_agent_a2a.K8sClient"),
+            patch("routers.kyma_agent_a2a.K8sClient", return_value=_fake_k8s_client()),
             patch("routers.kyma_agent_a2a._ModelsRegistry") as mock_models_cls,
             patch("routers.kyma_agent_a2a._SearchToolRegistry") as mock_search_registry_cls,
             patch("routers.kyma_agent_a2a.KymaReActAgent") as mock_agent_cls,
@@ -296,7 +480,7 @@ class TestKymaAgentExecutorExecute:
                 "routers.kyma_agent_a2a.get_k8s_auth_headers_from_encrypted_payload", new_callable=AsyncMock
             ) as mock_headers,
             patch("routers.kyma_agent_a2a.DataSanitizer"),
-            patch("routers.kyma_agent_a2a.K8sClient"),
+            patch("routers.kyma_agent_a2a.K8sClient", return_value=_fake_k8s_client()),
             patch("routers.kyma_agent_a2a._ModelsRegistry") as mock_models_cls,
             patch("routers.kyma_agent_a2a._SearchToolRegistry") as mock_search_registry_cls,
             patch("routers.kyma_agent_a2a.KymaReActAgent") as mock_agent_cls,
@@ -378,3 +562,20 @@ class TestBuildKymaA2aApp:
         data = response.json()
         assert data.get("version") == "1.0.0"
         assert "capabilities" in data
+
+
+@pytest.mark.parametrize(
+    "api_server, expected",
+    [
+        ("https://api.c-1234.kyma.ondemand.com", "c-1234"),
+        ("https://api.example.com:6443/prefix", "example"),
+        ("https://example.com", "com"),
+        ("https://10.0.0.8:6443", "0"),
+        # Hosts with fewer than two labels must not raise IndexError.
+        ("https://localhost", "localhost"),
+        ("https://localhost:6443", "localhost"),
+    ],
+)
+def test_get_cluster_id(api_server, expected):
+    """The cluster id is the second host label, or the whole host when there is only one label."""
+    assert _get_cluster_id(api_server) == expected
