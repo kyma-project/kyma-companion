@@ -163,18 +163,29 @@ def redact_pii(text: str) -> str:
 
     text = _RE_TWITTER.sub("{{TWITTER}}", text)
 
-    # Collect all phone spans across all regions (text has already had other PII
-    # replaced above), then replace in a single reverse-sorted pass so earlier
-    # offsets stay valid.
+    # Collect phone spans across regions after the other PII replacements.
     spans: list[tuple[int, int]] = []
     for region in _PHONE_REGIONS:
         for match in phonenumbers.PhoneNumberMatcher(text, region):
             spans.append((match.start, match.end))
-    # Remove duplicates and sort descending so replacements don't shift offsets.
-    for start, end in sorted(set(spans), reverse=True):
-        text = text[:start] + "{{PHONE}}" + text[end:]
+    # Different regions can match overlapping parts of the same number. Merge
+    # those spans so replacement offsets always refer to the original text.
+    merged_spans: list[tuple[int, int]] = []
+    for start, end in sorted(set(spans)):
+        if merged_spans and start < merged_spans[-1][1]:
+            previous_start, previous_end = merged_spans[-1]
+            merged_spans[-1] = (previous_start, max(previous_end, end))
+        else:
+            merged_spans.append((start, end))
 
-    return text
+    # Assemble once instead of copying the entire text for every matched number.
+    pieces: list[str] = []
+    offset = 0
+    for start, end in merged_spans:
+        pieces.extend((text[offset:start], "{{PHONE}}"))
+        offset = end
+    pieces.append(text[offset:])
+    return "".join(pieces)
 
 
 REDACTED_VALUE = "[REDACTED]"
