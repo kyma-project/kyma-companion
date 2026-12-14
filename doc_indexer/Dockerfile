@@ -4,7 +4,7 @@
 #
 #   builder  Wolfi + a C toolchain. Builds a CPython interpreter from source,
 #            installs the application's dependencies into a virtualenv with
-#            poetry, and trims both.
+#            uv, and trims both.
 #   rootfs   Same image as builder. Assembles, in /rootfs, the complete set
 #            of files the application needs at runtime: the interpreter, the
 #            virtualenv, the application source, and every shared library
@@ -90,14 +90,14 @@ RUN apk add --no-cache \
 # Importing one of these later raises ModuleNotFoundError.
 #
 # pyexpat and _elementtree (XML parsing via CPython's bundled expat) are NOT
-# disabled here: pip needs xmlrpc.client, which needs pyexpat, to install
-# wheels. They are built as shared extension modules in lib-dynload and
-# deleted after the virtualenv exists (see the poetry step below).
+# disabled here: they are built as shared extension modules in lib-dynload and
+# deleted after the virtualenv exists (see the uv step below). uv itself does
+# not need them (it is a native binary, not Python code).
 #
 # configure flags:
 #   --with-openssl=/usr           use Wolfi's OpenSSL
-#   --with-ensurepip=install      install pip, so poetry can be installed;
-#                                 pip is removed again after the venv build
+#   --with-ensurepip=no           no pip in the interpreter: uv installs the
+#                                 packages and creates the virtualenv itself
 #   --disable-test-modules        skip the _testcapi etc. C test modules
 #   --without-static-libpython    do not install libpython3.14.a
 #   --enable-safety               -fstack-protector-strong (stack canaries)
@@ -121,7 +121,7 @@ RUN cd /src && tar xzf Python-${PYTHON_VERSION}.tgz && cd Python-${PYTHON_VERSIO
   && printf '%s\n' '*disabled*' _dbm _gdbm _sqlite3 _tkinter readline _curses _curses_panel \
        > Modules/Setup.local \
   && CFLAGS="-fstack-clash-protection" LDFLAGS="-Wl,-z,relro -Wl,-z,now" \
-     ./configure --prefix=/opt/python --with-openssl=/usr --with-ensurepip=install \
+     ./configure --prefix=/opt/python --with-openssl=/usr --with-ensurepip=no \
        --disable-test-modules --without-static-libpython \
        --enable-safety --enable-slower-safety > /tmp/python.log 2>&1 \
   && make -j"$(nproc)" >> /tmp/python.log 2>&1 \
@@ -148,7 +148,7 @@ RUN cd /src && tar xzf Python-${PYTHON_VERSION}.tgz && cd Python-${PYTHON_VERSIO
 # and dlopen use stays, so the modules still import.
 # The python -c lines check that the modules the application needs (ssl,
 # ctypes, compression, hashing, zoneinfo with a real zone) work, and that
-# two disabled modules are indeed absent. pip is kept for the next step.
+# two disabled modules are indeed absent.
 # The readelf lines assert the hardening requested at configure time, on the
 # interpreter and on _ctypes: a GNU_RELRO program header together with
 # BIND_NOW in the dynamic section means full RELRO (the segment alone is
@@ -178,17 +178,40 @@ RUN cd /opt/python \
 ENV PATH="/opt/python/bin:$PATH"
 WORKDIR /app
 
-COPY pyproject.toml poetry.lock ./
+# uv, a single static binary, from the official image pinned by tag and by the
+# digest of its multi-arch index (the same version as .github/ci-tools/uv-pins.env;
+# test-install-uv.yaml checks that they match). Nothing but /uv and /uvx is taken
+# from that image, and neither reaches the runtime stage.
+COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /uvx /bin/
+
+# uv settings for the steps below:
+#   UV_PYTHON, UV_NO_MANAGED_PYTHON, UV_PYTHON_DOWNLOADS  use the interpreter built
+#                              above and never download another one
+#   UV_PROJECT_ENVIRONMENT     the virtualenv goes to /app/.venv, where the steps
+#                              below and the rootfs stage expect it
+#   UV_LINK_MODE=copy          copy files into the virtualenv instead of hard-linking
+#                              them from uv's cache: strip below must not touch
+#                              cache files, and the venv must be self-contained
+#   UV_NO_CACHE                keep no download cache in the layer
+ENV UV_PYTHON=/opt/python/bin/python3 \
+    UV_NO_MANAGED_PYTHON=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app/.venv \
+    UV_LINK_MODE=copy \
+    UV_NO_CACHE=1
+
+COPY pyproject.toml uv.lock ./
 
 # Application dependencies into /app/.venv, then cleanup.
 #
-# 1. Install poetry into the interpreter's site-packages with the pip that
-#    ensurepip provided; poetry creates /app/.venv (in-project) and installs
-#    the locked main dependencies into it.
-# 2. Remove poetry, pip and ensurepip from /opt/python again, plus their
-#    caches. The interpreter tree that ships is then stdlib only.
-# 3. Delete the pyexpat and _elementtree extension modules that were only
-#    needed for the wheel installs, then assert that no expat code remains:
+# 1. uv creates /app/.venv and installs exactly the locked main dependencies
+#    into it (--locked fails if uv.lock does not match pyproject.toml;
+#    --no-default-groups leaves out the dev and test groups).
+# 2. Remove ensurepip and anything in the interpreter's site-packages from
+#    /opt/python. The interpreter tree that ships is then stdlib only.
+# 3. Delete the pyexpat and _elementtree extension modules (the interpreter
+#    build includes them, the application does not use them), then assert
+#    that no expat code remains:
 #    import must fail, and the string "expat_<version>" (embedded in every
 #    expat build) must appear neither in the interpreter binary nor in any
 #    .so under /opt/python or the venv.
@@ -206,12 +229,9 @@ COPY pyproject.toml poetry.lock ./
 #                                   "testing" packages are public API
 #    strip removes debug symbols from every shared object in the venv;
 #    wheels on PyPI ship unstripped.
-RUN python3 -m pip install --no-cache-dir poetry==2.5.1 \
-  && poetry config virtualenvs.in-project true \
-  && poetry install --only main --no-interaction --no-ansi \
-  && rm -rf ~/.config/pypoetry ~/.cache/pypoetry ~/.cache/pip \
+RUN uv sync --locked --no-default-groups --no-install-project \
   && rm -rf /opt/python/lib/python3.*/site-packages/* /opt/python/lib/python3.*/ensurepip \
-       /opt/python/bin/pip* /opt/python/bin/poetry \
+       /opt/python/bin/pip* \
   && rm -f /opt/python/lib/python3.*/lib-dynload/pyexpat* /opt/python/lib/python3.*/lib-dynload/_elementtree* \
   && ! python3 -c "import pyexpat" 2>/dev/null \
   && ! grep -q 'expat_[0-9]' /opt/python/bin/python3.14 \
