@@ -1,0 +1,19 @@
+name: "Install uv (checksum-verified)"
+description: >-
+  Install the pinned uv release from .github/ci-tools/uv-pins.env: the release tarball is
+  downloaded over HTTPS and its SHA-256 is verified before use. No remote installer script
+  runs, and only a directory holding uv and uvx is put on PATH. Use setup-uv-python to also
+  set up Python and install a project's dependencies.
+
+# The action is intentionally input-free so the version cannot be overridden from a workflow.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install uv from the pinned, SHA-256-verified release
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        "${ACTION_PATH}/../../scripts/install-uv.sh" --dest-dir "${RUNNER_TEMP}/ci-tools/uv-bin"
+        echo "${RUNNER_TEMP}/ci-tools/uv-bin" >> "$GITHUB_PATH"

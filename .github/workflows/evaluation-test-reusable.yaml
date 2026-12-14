@@ -202,15 +202,10 @@ jobs:
         run: |
           ./../../scripts/shell/extract-python-version.sh
 
-      - name: Evaluation Tests Setup - Install Python and Poetry
-        uses: kyma-project/kyma-companion/.github/actions/setup-poetry@main
+      - name: Evaluation Tests Setup - Install Python, uv and dependencies
+        uses: kyma-project/kyma-companion/.github/actions/setup-uv-python@main
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache-dependency-path: tests/blackbox/poetry.lock
-
-      - name: Evaluation Tests Setup - Install dependencies
-        uses: kyma-project/kyma-companion/.github/actions/install-poetry-deps@main
-        with:
           working-directory: tests/blackbox
 
       - name: Run API Tests
@@ -225,7 +220,7 @@ jobs:
           echo "$COMPANION_TESTS_DEFAULT_CONFIG" \
             | jq --argjson override "${EVALUATION_TESTS_CONFIG:-{}}" '. * $override' > "$CONFIG_PATH"
           echo "saved config to $CONFIG_PATH! Running API tests against Companion at $COMPANION_API_URL"
-          poetry run pytest src/api_tests/ -v
+          uv run --no-sync pytest src/api_tests/ -v
 
       - name: Run Evaluation Tests
         id: run-evaluation
@@ -244,7 +239,7 @@ jobs:
           echo "$COMPANION_TESTS_DEFAULT_CONFIG" \
             | jq --argjson override "${EVALUATION_TESTS_CONFIG:-{}}" '. * $override' > "$CONFIG_PATH"
           echo "saved config to $CONFIG_PATH! Running A2A Kyma Agent tests"
-          poetry run python src/run_a2a_evaluation.py
+          uv run --no-sync python src/run_a2a_evaluation.py
 
       - name: Evaluation Tests - Debug information
         if: failure() && inputs.RUN_EVALUATION_TESTS

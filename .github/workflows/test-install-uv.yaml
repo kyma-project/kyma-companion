@@ -1,0 +1,88 @@
+# Tests the install-uv script and composite action on a real runner and checks that the uv version
+# in the pins file and in the Dockerfiles stays the same.
+
+name: "Test install-uv"
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "release-**"
+    paths:
+      - ".github/actions/install-uv/**"
+      - ".github/actions/setup-uv-python/**"
+      - ".github/scripts/install-uv.sh"
+      - ".github/scripts/tests/test-install-uv.sh"
+      - ".github/ci-tools/uv-pins.env"
+      - ".github/workflows/test-install-uv.yaml"
+      - "Dockerfile"
+      - "doc_indexer/Dockerfile"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/actions/install-uv/**"
+      - ".github/actions/setup-uv-python/**"
+      - ".github/scripts/install-uv.sh"
+      - ".github/scripts/tests/test-install-uv.sh"
+      - ".github/ci-tools/uv-pins.env"
+      - ".github/workflows/test-install-uv.yaml"
+      - "Dockerfile"
+      - "doc_indexer/Dockerfile"
+
+permissions:
+  contents: read
+
+jobs:
+  script-tests:
+    name: Offline tests of install-uv.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        run: .github/scripts/tests/test-install-uv.sh
+
+      - name: Check that the Dockerfiles use the pinned uv version
+        run: |
+          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/uv-pins.env)"
+          for f in Dockerfile doc_indexer/Dockerfile; do
+            grep -q "^COPY --from=ghcr.io/astral-sh/uv:${version}@sha256:[0-9a-f]\{64\} " "$f" \
+              || { echo "${f} does not copy uv ${version} (see .github/ci-tools/uv-pins.env)"; exit 1; }
+          done
+
+  action:
+    name: Test install-uv action
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run install-uv
+        uses: ./.github/actions/install-uv
+
+      - name: Verify the installed uv and PATH
+        run: |
+          set -o errexit -o nounset -o pipefail
+          bin_dir="${RUNNER_TEMP}/ci-tools/uv-bin"
+          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/uv-pins.env)"
+
+          reported="$(uv --version)"
+          echo "uv --version: ${reported}"
+          [[ "${reported%% (*}" == "uv ${version}" ]] || { echo "unexpected uv version"; exit 1; }
+
+          [[ "$(command -v uv)" == "${bin_dir}/uv" ]] || { echo "uv does not resolve to ${bin_dir}"; exit 1; }
+          [[ "$(find "$bin_dir" -mindepth 1 -printf '%f\n' | sort | tr '\n' ' ')" == "uv uvx " ]] || { echo "unexpected content in ${bin_dir}"; exit 1; }
+
+      - name: Run the action a second time
+        uses: ./.github/actions/install-uv
+
+      - name: Verify uv after the second run
+        run: uv --version
