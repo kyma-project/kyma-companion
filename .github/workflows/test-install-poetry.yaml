@@ -1,0 +1,117 @@
+# Tests the install-poetry composite action and the script behind it on real runners.
+
+name: "Test install-poetry"
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "release-**"
+    paths:
+      - ".github/actions/install-poetry/**"
+      - ".github/scripts/install-poetry.sh"
+      - ".github/scripts/tests/test-install-poetry.sh"
+      - ".github/ci-tools/poetry-requirements.*"
+      - ".github/workflows/test-install-poetry.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/actions/install-poetry/**"
+      - ".github/scripts/install-poetry.sh"
+      - ".github/scripts/tests/test-install-poetry.sh"
+      - ".github/ci-tools/poetry-requirements.*"
+      - ".github/workflows/test-install-poetry.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  script-tests:
+    name: Offline tests of install-poetry.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Run tests
+        run: .github/scripts/tests/test-install-poetry.sh
+
+  action:
+    name: Test install-poetry action
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Run install-poetry
+        uses: ./.github/actions/install-poetry
+
+      - name: Verify the installed Poetry and PATH
+        shell: bash
+        run: |
+          set -o errexit -o nounset -o pipefail
+          link_dir="${RUNNER_TEMP}/ci-tools/poetry-bin"
+          venv_dir="${RUNNER_TEMP}/ci-poetry"
+
+          version="$(poetry --version)"
+          echo "poetry --version: ${version}"
+          [[ "$version" == "Poetry (version 2.5.1)" ]] || { echo "unexpected Poetry version: ${version}"; exit 1; }
+
+          poetry_path="$(command -v poetry)"
+          echo "command -v poetry: ${poetry_path}"
+          [[ "$poetry_path" == "${link_dir}/poetry" ]] || { echo "poetry does not resolve to the link directory"; exit 1; }
+          [[ "$(ls -A "$link_dir")" == "poetry" ]] || { echo "link directory holds more than the poetry symlink"; exit 1; }
+
+          # python and pip must still be the ones from setup-python, not from the Poetry virtualenv.
+          for tool in python python3 pip; do
+            tool_path="$(command -v "$tool")"
+            echo "command -v ${tool}: ${tool_path}"
+            case "$tool_path" in
+              "${venv_dir}"/* | "${link_dir}"/*) echo "${tool} resolves into the Poetry installation"; exit 1 ;;
+            esac
+          done
+
+      - name: Run the action a second time
+        uses: ./.github/actions/install-poetry
+
+      - name: Verify Poetry after the second run
+        run: |
+          test "$(poetry --version)" = "Poetry (version 2.5.1)"
+
+  requirements-dry-run:
+    name: Check hash-pinned requirements
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Resolve the requirements with hash checking (nothing is installed)
+        run: |
+          python -I -m pip install --dry-run --isolated --disable-pip-version-check --no-cache-dir \
+            --require-hashes --only-binary=:all: \
+            -r .github/ci-tools/poetry-requirements.txt
