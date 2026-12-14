@@ -12,14 +12,8 @@ echo "Getting Python version from pyproject.toml"
 
 # Extract Python version from pyproject.toml and set it as a GitHub Actions environment variable.
 while IFS= read -r line; do
-  # Newer versions of poetry use "requires-python" instead of "python".
   if [[ $line == "requires-python"* ]]; then
     PYTHON_VERSION=$(echo "$line" | grep -oP 'requires-python = "\K[^"]+' | sed 's/==//; s/\.\*//')
-    break
-  fi
-  # Older versions of poetry use "python".
-  if [[ $line == "python"* ]]; then
-    PYTHON_VERSION=$(echo "$line" | grep -oP 'python = "\K[^"]+' | sed 's/\"//g')
     break
   fi
 done <pyproject.toml

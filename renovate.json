@@ -22,7 +22,7 @@
   ],
   "minimumReleaseAge": "4 days",
   "enabledManagers": [
-    "poetry",
+    "pep621",
     "github-actions",
     "dockerfile"
   ],
@@ -33,7 +33,7 @@
   "packageRules": [
     {
       "matchManagers": [
-        "poetry"
+        "pep621"
       ],
       "matchFileNames": [
         "pyproject.toml"
@@ -45,7 +45,7 @@
     },
     {
       "matchManagers": [
-        "poetry"
+        "pep621"
       ],
       "matchFileNames": [
         "doc_indexer/pyproject.toml"
@@ -57,7 +57,7 @@
     },
     {
       "matchManagers": [
-        "poetry"
+        "pep621"
       ],
       "matchFileNames": [
         "tests/blackbox/pyproject.toml"
