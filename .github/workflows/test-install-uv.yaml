@@ -13,7 +13,7 @@ on:
       - ".github/actions/setup-uv-python/**"
       - ".github/scripts/install-uv.sh"
       - ".github/scripts/tests/test-install-uv.sh"
-      - ".github/ci-tools/uv-pins.env"
+      - ".github/ci-tools/pins.env"
       - ".github/workflows/test-install-uv.yaml"
       - "Dockerfile"
       - "doc_indexer/Dockerfile"
@@ -25,7 +25,7 @@ on:
       - ".github/actions/setup-uv-python/**"
       - ".github/scripts/install-uv.sh"
       - ".github/scripts/tests/test-install-uv.sh"
-      - ".github/ci-tools/uv-pins.env"
+      - ".github/ci-tools/pins.env"
       - ".github/workflows/test-install-uv.yaml"
       - "Dockerfile"
       - "doc_indexer/Dockerfile"
@@ -49,10 +49,10 @@ jobs:
 
       - name: Check that the Dockerfiles use the pinned uv version
         run: |
-          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/uv-pins.env)"
+          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/pins.env)"
           for f in Dockerfile doc_indexer/Dockerfile; do
             grep -q "^COPY --from=ghcr.io/astral-sh/uv:${version}@sha256:[0-9a-f]\{64\} " "$f" \
-              || { echo "${f} does not copy uv ${version} (see .github/ci-tools/uv-pins.env)"; exit 1; }
+              || { echo "${f} does not copy uv ${version} (see .github/ci-tools/pins.env)"; exit 1; }
           done
 
   action:
@@ -72,7 +72,7 @@ jobs:
         run: |
           set -o errexit -o nounset -o pipefail
           bin_dir="${RUNNER_TEMP}/ci-tools/uv-bin"
-          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/uv-pins.env)"
+          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/pins.env)"
 
           reported="$(uv --version)"
           echo "uv --version: ${reported}"

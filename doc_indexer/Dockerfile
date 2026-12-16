@@ -179,7 +179,7 @@ ENV PATH="/opt/python/bin:$PATH"
 WORKDIR /app
 
 # uv, a single static binary, from the official image pinned by tag and by the
-# digest of its multi-arch index (the same version as .github/ci-tools/uv-pins.env;
+# digest of its multi-arch index (the same version as .github/ci-tools/pins.env;
 # test-install-uv.yaml checks that they match). Nothing but /uv and /uvx is taken
 # from that image, and neither reaches the runtime stage.
 COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /uvx /bin/

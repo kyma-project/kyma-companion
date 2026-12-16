@@ -3,7 +3,7 @@
 ##############################################################################
 # Install the pinned uv release (linux x86_64) into a directory that holds
 # nothing but uv and uvx. The release tarball is downloaded over HTTPS, its
-# SHA-256 is compared with the digest pinned in .github/ci-tools/uv-pins.env
+# SHA-256 is compared with the digest pinned in .github/ci-tools/pins.env
 # BEFORE anything from it is extracted or run, and the installed binary must
 # then report exactly the pinned version. No remote installer script is used.
 #
@@ -16,7 +16,7 @@ set -E
 set -o pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-pins="${script_dir}/../ci-tools/uv-pins.env"
+pins="${script_dir}/../ci-tools/pins.env"
 dest=""
 
 die() {
