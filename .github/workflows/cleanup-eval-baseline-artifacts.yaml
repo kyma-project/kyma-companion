@@ -46,7 +46,7 @@ jobs:
               exit 0
               ;;
           esac
-          if ! printf '%s' "$N" | grep -Eq '^[0-9]+$'; then
+          if ! grep -Eq '^[0-9]+$' <<<"$N"; then
             echo "::warning::Could not extract a numeric PR number from '${HEAD_REF}' (got '${N}') - skipping."
             exit 0
           fi
