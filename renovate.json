@@ -77,6 +77,16 @@
       ]
     },
     {
+      "description": "image-builder.yml must stay on @main: its OIDC job_workflow_ref claim has to be exactly ...image-builder.yml@refs/heads/main, so a SHA pin makes the image build fail with a GCP 403.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "kyma-project/test-infra"
+      ],
+      "enabled": false
+    },
+    {
       "matchManagers": [
         "dockerfile"
       ],

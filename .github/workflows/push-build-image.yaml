@@ -29,7 +29,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
   build:
     needs: compute-tags
-    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@d698360ce93fec0efcadc2400349d9c4cd35e0ea # main
+    # Keep @main: the image-builder auth checks the OIDC job_workflow_ref claim for ...image-builder.yml@refs/heads/main, so a SHA pin fails with a GCP 403.
+    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
     with:
       name: kyma-companion
       dockerfile: Dockerfile
