@@ -29,7 +29,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
   build-indexer:
     needs: compute-tags
-    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
+    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@d698360ce93fec0efcadc2400349d9c4cd35e0ea # main
     with:
       name: kyma-companion-indexer
       dockerfile: Dockerfile
