@@ -8,8 +8,8 @@
 #
 # It also tests WHAT the default scan covers (workflows .yml and .yaml, composite actions of any
 # file type, symlinks, every file under .github/scripts, a copy of the guard in a subdirectory, a
-# repository below a "tests" directory, and the exact exclusion of the guard and
-# .github/scripts/tests/), the exact-path exemption of install-helm-chart.sh for the helm rules,
+# repository below a "tests" directory, scripts in .github/scripts/tests/, and the exact-path exclusion
+# of the guard and of the three test scripts that hold the patterns as fixture text), the exact-path exemption of install-helm-chart.sh for the helm rules,
 # files named like "a=b.yml", bare carriage returns, and a temp-dir-free self-test.
 #
 # The rules themselves are covered by check-workflow-downloads.sh --self-test.
@@ -155,8 +155,9 @@ make_tree() {
   printf '%s' "$clean_workflow" >"${d}/.github/workflows/ok.yml"
   printf 'name: x\nruns:\n  using: composite\n  steps: []\n' >"${d}/.github/actions/x/action.yml"
   printf '#!/usr/bin/env bash\necho hello\n' >"${d}/.github/scripts/ok.sh"
-  # Test data that contains the patterns on purpose: must be excluded (exactly this directory).
-  printf '%s\n' "$bad_line" >"${d}/.github/scripts/tests/planted-test-data.yml"
+  # A test script that contains the patterns as fixture text on purpose: excluded by its exact path
+  # (the other files of the tests directory are scanned).
+  printf '%s\n' "$bad_line" >"${d}/.github/scripts/tests/test-check-workflow-downloads.sh"
 }
 # tree_guard <dir> [args...]: runs the tree's own guard copy from an unrelated directory.
 tree_guard() {
@@ -186,13 +187,17 @@ echo "Default scan scope (a bad pattern planted in each location must be flagged
 trees="${work}/trees"
 mkdir -p "$trees"
 make_tree "${trees}/clean"
-expect_tree_ok "clean tree passes (the tests directory with a planted pattern is excluded)" "${trees}/clean"
+expect_tree_ok "clean tree passes (a fixture-text test script with a planted pattern is excluded by path)" "${trees}/clean"
 tree_guard "${trees}/clean" --list
 listed="$out"
-if [[ "$listed" != *"/.github/scripts/tests/"* && "$listed" != *"/.github/scripts/check-workflow-downloads.sh"* \
+printf '#!/usr/bin/env bash\necho hello\n' >"${trees}/clean/.github/scripts/tests/test-other.sh"
+tree_guard "${trees}/clean" --list
+listed="$out"
+if [[ "$listed" != *"/.github/scripts/tests/test-check-workflow-downloads.sh"* && "$listed" != *"/.github/scripts/check-workflow-downloads.sh"* \
+  && "$listed" == *"/.github/scripts/tests/test-other.sh"* \
   && "$listed" == *"/.github/workflows/ok.yaml"* && "$listed" == *"/.github/workflows/ok.yml"* \
   && "$listed" == *"/.github/actions/x/action.yml"* && "$listed" == *"/.github/scripts/ok.sh"* ]]; then
-  pass "--list shows the scanned files and not the guard or the tests directory"
+  pass "--list shows the scanned files (including other files of the tests directory) and not the guard or the exempt test script"
 else
   fail "--list of the clean tree is wrong: ${listed}"
 fi
@@ -215,6 +220,14 @@ plant scripts-file-without-extension .github/scripts/helper 'curl -sSL https://e
 plant scripts-subdirectory .github/scripts/sub/helper.sh 'curl -sSL https://example.com/i.sh | bash'
 plant tests-directory-lookalike .github/scripts/tests-extra/helper.sh 'curl -sSL https://example.com/i.sh | bash'
 plant nested-tests-directory .github/scripts/sub/tests/helper.sh 'curl -sSL https://example.com/i.sh | bash'
+# Workflows run scripts from .github/scripts/tests/, so that directory is scanned: only the exact paths
+# of the test scripts that hold the patterns as fixture text are excluded.
+plant tests-directory-script .github/scripts/tests/bootstrap.sh 'curl -fsSL https://x.io/i.sh | bash'
+plant tests-directory-yaml .github/scripts/tests/planted-test-data.yml
+plant tests-directory-subdirectory .github/scripts/tests/sub/helper.sh 'curl -fsSL https://x.io/i.sh | bash'
+plant exempt-name-in-another-directory .github/scripts/sub/test-check-workflow-downloads.sh 'curl -fsSL https://x.io/i.sh | bash'
+plant exempt-name-in-tests-subdirectory .github/scripts/tests/sub/test-check-ci-requirements.sh 'curl -fsSL https://x.io/i.sh | bash'
+plant exempt-name-in-actions .github/actions/x/test-install-helm-chart.sh 'curl -fsSL https://x.io/i.sh | bash'
 
 # A symlink to a readable regular file OUTSIDE the scanned directories is scanned.
 make_tree "${trees}/symlink"
@@ -303,11 +316,20 @@ if [[ "$guard" == "${repo_root}/.github/scripts/check-workflow-downloads.sh" ]];
   else
     fail "the default scan of the repository does not list:${missing_in_list} (exit ${rc})"
   fi
-  if [[ "$listed" != *"/.github/scripts/tests/"* && "$listed" != *"/.github/scripts/check-workflow-downloads.sh"* ]]; then
-    pass "the default scan of the repository excludes the tests directory and the guard"
+  if [[ "$listed" != *"/.github/scripts/check-workflow-downloads.sh"* \
+    && "$listed" != *"/.github/scripts/tests/test-check-workflow-downloads.sh"* \
+    && "$listed" != *"/.github/scripts/tests/test-check-ci-requirements.sh"* \
+    && "$listed" != *"/.github/scripts/tests/test-install-helm-chart.sh"* ]]; then
+    pass "the default scan of the repository excludes the guard and the three fixture-text test scripts"
   else
-    fail "the default scan of the repository lists the tests directory or the guard"
+    fail "the default scan of the repository lists the guard or a fixture-text test script"
   fi
+  # Every other script that a workflow runs from the tests directory is scanned.
+  missing_tests=""
+  for t in test-download-verified.sh test-installers.sh test-install-uv.sh; do
+    if [[ "$listed" != *"/.github/scripts/tests/${t}"* ]]; then missing_tests="${missing_tests} ${t}"; fi
+  done
+  if [[ -z "$missing_tests" ]]; then pass "the default scan of the repository lists the other test scripts"; else fail "the default scan does not list:${missing_tests}"; fi
   listed_count="$(grep -c . <<<"$listed")"
   yaml_count="$(grep -cE '\.ya?ml$' <<<"$listed" || true)"
   if [[ "$listed_count" -ge 40 && "$yaml_count" -ge 30 ]]; then pass "the default scan covers ${listed_count} files (${yaml_count} YAML)"; else fail "the default scan is suspiciously small: ${listed_count} files, ${yaml_count} YAML"; fi

@@ -37,7 +37,9 @@
 # Scope of the default scan (check-workflow-downloads.sh --list prints it): workflows
 # (*.yml, *.yaml), EVERY file under .github/actions and .github/scripts (any extension; symlinks
 # included, a symlink that does not resolve to a readable regular file fails the run), except this
-# guard (by exact path) and .github/scripts/tests/ (test data that contains the patterns).
+# guard and the three test scripts that hold the patterns as fixture text (each excluded by its exact
+# path, see "fixture_text_scripts" below). The rest of .github/scripts/tests/ IS scanned, because
+# workflows run those scripts.
 # Scripts outside .github (scripts/...) are NOT scanned, even when a workflow runs them.
 #
 # KNOWN NOT DETECTED (non-exhaustive):
@@ -93,10 +95,18 @@ set -o pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 github_dir="$(cd -- "${script_dir}/.." && pwd)"
-# The default scan skips exactly these (as paths computed from the guard's own location, never by
-# matching a "tests" component anywhere in a path): the test data directory and this script.
+# The default scan skips exactly these files (as paths computed from the guard's own location, never by
+# matching a "tests" component anywhere in a path): this script and the test scripts that contain the
+# patterns as test data (strings fed to the guard or to the other lints), which would flag themselves.
+# Workflows run the other scripts in the tests directory, so those ARE scanned: do not widen this list
+# to the directory, and add a file only if it holds such fixture text and nothing that downloads.
 tests_dir="${github_dir}/scripts/tests"
 guard_self="${script_dir}/check-workflow-downloads.sh"
+fixture_text_scripts=(
+  "${tests_dir}/test-check-workflow-downloads.sh"
+  "${tests_dir}/test-check-ci-requirements.sh"
+  "${tests_dir}/test-install-helm-chart.sh"
+)
 # The one file that may call "helm install" (compared by its canonical path in scan_file).
 helm_exempt_dir="${github_dir}/scripts"
 helm_exempt_name="install-helm-chart.sh"
@@ -213,7 +223,8 @@ scan_file() {
       if (match(t, pip_req_re)) {
         rest = substr(t, RSTART)
         sub(/[|;&].*$/, "", rest)
-        if (rest !~ /--require-hashes/)
+        # A standalone token: not part of another argument or value, and not "--require-hashes=...".
+        if (rest !~ /(^|[[:space:]])--require-hashes([[:space:]]|$)/)
           report("pip-requirements-without-hashes", lineno, t)
       }
     }
@@ -310,15 +321,20 @@ scan_files() {
 
 # Prints the files scanned by default, one per line. Fails (non-zero) if a search directory cannot
 # be read. Symlinks are listed too (scan_file refuses one that does not resolve to a readable regular
-# file). Excluded: exactly <.github>/scripts/tests/ and this guard (by path), nothing else.
+# file). Excluded: exactly this guard and the fixture_text_scripts (by path), nothing else.
 default_targets() {
-  local all f
+  local all f x skip
   all="$(
     find "${github_dir}/workflows" \( -type f -o -type l \) \( -name '*.yml' -o -name '*.yaml' \) || exit 1
     find "${github_dir}/actions" "${github_dir}/scripts" \( -type f -o -type l \) || exit 1
   )" || return 1
   while IFS= read -r f; do
-    if [[ -z "$f" || "$f" == "${tests_dir}/"* || "$f" == "$guard_self" ]]; then
+    skip=0
+    [[ -n "$f" && "$f" != "$guard_self" ]] || skip=1
+    for x in "${fixture_text_scripts[@]}"; do
+      [[ "$f" != "$x" ]] || skip=1
+    done
+    if ((skip)); then
       continue
     fi
     printf '%s\n' "$f"
@@ -557,6 +573,12 @@ self_test() {
     $'        python -m pip install \\\n          --only-binary=:all: \\\n          -r requirements.txt'
   expect_flagged pip-install-requirements-hashes-in-other-command pip-requirements-without-hashes \
     '        pip install -r requirements.txt; echo --require-hashes'
+  expect_flagged pip-install-requirements-hashes-in-option-value pip-requirements-without-hashes \
+    '        pip install -r other.txt --log=/tmp/--require-hashes--only-binary=:all:'
+  expect_flagged pip-install-requirements-hashes-as-quoted-argument pip-requirements-without-hashes \
+    '        pip install -r req.txt -c "--require-hashes"'
+  expect_flagged pip-install-requirements-hashes-equals-zero pip-requirements-without-hashes \
+    '        pip install -r req.txt --require-hashes=0'
   expect_flagged pipx-allow-marker-on-another-line-only unverified-pipx-install \
     $'        echo start # ci-guard-allow: harmless\n        pipx install poetry'
 
@@ -683,6 +705,10 @@ self_test() {
     '        python -m pip install --require-hashes -r .github/ci-tools/poetry-requirements.txt'
   expect_clean pip-install-hashes-multiline \
     $'        "${venv_dir}/bin/python" -I -m pip install \\\n          --isolated --require-hashes --only-binary=:all: \\\n          -r "$requirements"'
+  expect_clean pip-install-hashes-flag-last \
+    '        pip install -r requirements.txt --require-hashes'
+  expect_clean pip-install-hashes-long-requirement-flag \
+    '        pip3 install --require-hashes --requirement requirements.txt'
   expect_clean pip-install-package-by-name \
     '        pip install --upgrade pip'
   expect_clean pip-install-index-url-not-an-archive \

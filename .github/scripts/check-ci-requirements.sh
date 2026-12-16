@@ -121,8 +121,10 @@ pip_commands() {
         seg = substr(t, RSTART)
         sub(/[|;&].*$/, "", seg)
         if (seg ~ /[[:space:]](-r([^A-Za-z-]|$)|--requirement([=[:space:]"\047]|$))/) {
-          if (seg !~ /--require-hashes/) printf "%s:%d: requirements-file install without --require-hashes:%s\n", file, lineno, seg
-          if (seg !~ /--only-binary[= ]:all:/) printf "%s:%d: requirements-file install without --only-binary=:all::%s\n", file, lineno, seg
+          # Each flag must be a standalone token, so it is a real option and not part of another
+          # argument or value (--log=/tmp/--require-hashes, -c "--require-hashes", --require-hashes=0).
+          if (seg !~ /(^|[[:space:]])--require-hashes([[:space:]]|$)/) printf "%s:%d: requirements-file install without --require-hashes:%s\n", file, lineno, seg
+          if (seg !~ /(^|[[:space:]])--only-binary(=|[[:space:]]+):all:([[:space:]]|$)/) printf "%s:%d: requirements-file install without --only-binary=:all::%s\n", file, lineno, seg
         }
       }
     }
@@ -164,7 +166,7 @@ check_pip_commands() {
 pip_files="$(
   find "${root}/.github" \( -type f -o -type l \) \
     \( -name '*.yml' -o -name '*.yaml' -o -path "${root}/.github/scripts/*.sh" \) \
-    -not -path "${root}/.github/scripts/tests/*" \
+    -not -path "${root}/.github/scripts/tests/test-check-ci-requirements.sh" \
     -not -path "${root}/.github/scripts/check-ci-requirements.sh" \
     -not -path "${root}/.github/scripts/check-workflow-downloads.sh"
 )" || missing "could not list the workflow files"
