@@ -24,7 +24,7 @@ jobs:
     permissions:
       id-token: write # This is required for requesting the JWT token
       contents: read # This is required for actions/checkout
-    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
+    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@d698360ce93fec0efcadc2400349d9c4cd35e0ea # main
     with:
       name: kyma-companion-indexer
       dockerfile: Dockerfile

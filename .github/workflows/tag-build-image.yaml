@@ -29,7 +29,7 @@ jobs:
   build:
     name: build-${{ github.ref_name }} # The release pipeline will check the status of this job by this name format (e.g. build-1.0.1).
     needs: compute-tags
-    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
+    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@d698360ce93fec0efcadc2400349d9c4cd35e0ea # main
     with:
       name: kyma-companion
       dockerfile: Dockerfile
@@ -40,7 +40,7 @@ jobs:
   build-indexer:
     name: build-indexer-${{ github.ref_name }}
     needs: compute-tags
-    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
+    uses: kyma-project/test-infra/.github/workflows/image-builder.yml@d698360ce93fec0efcadc2400349d9c4cd35e0ea # main
     with:
       name: kyma-companion-indexer
       dockerfile: Dockerfile
