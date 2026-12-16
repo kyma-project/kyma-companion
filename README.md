@@ -118,7 +118,7 @@ To use a configuration file from a different location, set the `CONFIG_PATH` env
 #### HANA schema
 
 `DATABASE_USER` selects the HANA login user. `DATABASE_SCHEMA` selects the current schema on each
-Companion HANA connection, independently of that user, and defaults to `AIFORCE` when omitted.
+Companion HANA connection, independently of that user, and defaults to `AIFORCE2` when omitted.
 Set it explicitly to an empty string to retain the connection's default schema. Surrounding whitespace is
 ignored; schema names otherwise preserve their exact case.
 

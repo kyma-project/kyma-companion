@@ -225,12 +225,12 @@ def test_database_schema_from_environment(empty_config_path, raw_value, expected
     assert expected == loaded.DATABASE_SCHEMA
 
 
-def test_database_schema_defaults_to_aiforce(empty_config_path):
-    """Omitting the schema selects AIFORCE independently of the login user."""
+def test_database_schema_defaults_to_aiforce2(empty_config_path):
+    """Omitting the schema selects AIFORCE2 independently of the login user."""
     # Ignore a developer's .env file as well as environment variables.
     with patch("decouple.config", Config(RepositoryEmpty())), patch.dict(os.environ, {}, clear=True):
         loaded = _load_settings_copy(empty_config_path, None)
-    assert loaded.DATABASE_SCHEMA == "AIFORCE"
+    assert loaded.DATABASE_SCHEMA == "AIFORCE2"
 
 
 def test_database_schema_from_json_config(tmp_path):

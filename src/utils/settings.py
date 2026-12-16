@@ -126,7 +126,7 @@ DATABASE_URL = config("DATABASE_URL", None)
 DATABASE_PORT = config("DATABASE_PORT", cast=int, default=443)
 DATABASE_USER = config("DATABASE_USER", None)
 DATABASE_PASSWORD = config("DATABASE_PASSWORD", None)
-DATABASE_SCHEMA = config("DATABASE_SCHEMA", default="AIFORCE").strip()  # Empty means the connection's default schema.
+DATABASE_SCHEMA = config("DATABASE_SCHEMA", default="AIFORCE2").strip()  # Empty means the connection's default schema.
 DOCS_TABLE_NAME = config("DOCS_TABLE_NAME", default="kyma_docs")
 HANA_HEALTH_CHECK_CACHE_TTL_SECONDS = config(
     "HANA_HEALTH_CHECK_CACHE_TTL_SECONDS", default=300, cast=int
