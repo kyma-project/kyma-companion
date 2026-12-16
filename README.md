@@ -115,6 +115,30 @@ To use a configuration file from a different location, set the `CONFIG_PATH` env
 
 `ALLOWED_K8S_DOMAINS` is a required JSON list of cluster domains that the companion may connect to, for example, `["kyma.ondemand.com"]`. The `x-cluster-url` host must equal an entry or be a subdomain of one, and the URL must use `https`. The application refuses to start if the list is empty or missing. See `config/config-example.json`.
 
+#### HANA schema
+
+`DATABASE_USER` selects the HANA login user. `DATABASE_SCHEMA` selects the current schema on each
+Companion HANA connection, independently of that user, and defaults to `AIFORCE` when omitted.
+Set it explicitly to an empty string to retain the connection's default schema. Surrounding whitespace is
+ignored; schema names otherwise preserve their exact case.
+
+For example, to read an existing documentation table in another user's schema, set:
+
+```json
+{
+  "DATABASE_USER": "<new-login-user>",
+  "DATABASE_SCHEMA": "<existing-schema>",
+  "DOCS_TABLE_NAME": "kyma_docs"
+}
+```
+
+The login user must have access to the target table. A table owner or authorized administrator can grant
+read access with `GRANT SELECT ON "<existing-schema>"."kyma_docs" TO "<new-login-user>";`.
+This setting does not grant permissions, move data, or reindex documents. An invalid or inaccessible schema
+causes connection initialization to fail rather than silently using the login user's schema. Restart Companion
+after changing the configuration. Values in the JSON configuration take precedence over environment variables.
+The standalone `doc_indexer` is unchanged and must still be configured separately.
+
 ### Tracing
 
 

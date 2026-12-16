@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import mock_open, patch
 
 import pytest
+from decouple import Config, RepositoryEmpty
 
 from utils import settings as settings_module
 from utils.settings import (
@@ -215,6 +216,29 @@ def test_redis_ssl_enabled_rejects_json_null(tmp_path):
     config_path.write_text(json.dumps({"REDIS_SSL_ENABLED": None}))
     with pytest.raises(ValueError, match="Invalid truth value"):
         _load_settings_copy(config_path, None)
+
+
+@pytest.mark.parametrize("raw_value, expected", [("", ""), ("   ", ""), (" AIFORCE2 ", "AIFORCE2")])
+def test_database_schema_from_environment(empty_config_path, raw_value, expected):
+    """Schema configuration trims whitespace and treats blank values as the default schema."""
+    loaded = _load_settings_copy(empty_config_path, None, DATABASE_SCHEMA=raw_value)
+    assert expected == loaded.DATABASE_SCHEMA
+
+
+def test_database_schema_defaults_to_aiforce(empty_config_path):
+    """Omitting the schema selects AIFORCE independently of the login user."""
+    # Ignore a developer's .env file as well as environment variables.
+    with patch("decouple.config", Config(RepositoryEmpty())), patch.dict(os.environ, {}, clear=True):
+        loaded = _load_settings_copy(empty_config_path, None)
+    assert loaded.DATABASE_SCHEMA == "AIFORCE"
+
+
+def test_database_schema_from_json_config(tmp_path):
+    """The JSON schema setting takes precedence over the environment and preserves case."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"DATABASE_SCHEMA": " Existing-Schema "}))
+    loaded = _load_settings_copy(config_path, None, DATABASE_SCHEMA="other-schema")
+    assert loaded.DATABASE_SCHEMA == "Existing-Schema"
 
 
 def test_redis_user_surrounding_whitespace_is_ignored(empty_config_path):
