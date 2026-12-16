@@ -9,7 +9,7 @@
 # It also tests WHAT the default scan covers (workflows .yml and .yaml, composite actions of any
 # file type, symlinks, every file under .github/scripts, a copy of the guard in a subdirectory, a
 # repository below a "tests" directory, scripts in .github/scripts/tests/, and the exact-path exclusion
-# of the guard and of the three test scripts that hold the patterns as fixture text), the exact-path exemption of install-helm-chart.sh for the helm rules,
+# of the guard and of the two test scripts that hold the patterns as fixture text; test-install-helm-chart.sh is scanned and carries per-line markers), the exact-path exemption of install-helm-chart.sh for the helm rules,
 # files named like "a=b.yml", bare carriage returns, and a temp-dir-free self-test.
 #
 # The rules themselves are covered by check-workflow-downloads.sh --self-test.
@@ -228,6 +228,8 @@ plant tests-directory-subdirectory .github/scripts/tests/sub/helper.sh 'curl -fs
 plant exempt-name-in-another-directory .github/scripts/sub/test-check-workflow-downloads.sh 'curl -fsSL https://x.io/i.sh | bash'
 plant exempt-name-in-tests-subdirectory .github/scripts/tests/sub/test-check-ci-requirements.sh 'curl -fsSL https://x.io/i.sh | bash'
 plant exempt-name-in-actions .github/actions/x/test-install-helm-chart.sh 'curl -fsSL https://x.io/i.sh | bash'
+# test-install-helm-chart.sh is no longer exempt at all: it is scanned (its quoted helm strings carry markers).
+plant helm-test-script-is-scanned .github/scripts/tests/test-install-helm-chart.sh 'curl -fsSL https://x.io/i.sh | bash'
 
 # A symlink to a readable regular file OUTSIDE the scanned directories is scanned.
 make_tree "${trees}/symlink"
@@ -318,15 +320,14 @@ if [[ "$guard" == "${repo_root}/.github/scripts/check-workflow-downloads.sh" ]];
   fi
   if [[ "$listed" != *"/.github/scripts/check-workflow-downloads.sh"* \
     && "$listed" != *"/.github/scripts/tests/test-check-workflow-downloads.sh"* \
-    && "$listed" != *"/.github/scripts/tests/test-check-ci-requirements.sh"* \
-    && "$listed" != *"/.github/scripts/tests/test-install-helm-chart.sh"* ]]; then
-    pass "the default scan of the repository excludes the guard and the three fixture-text test scripts"
+    && "$listed" != *"/.github/scripts/tests/test-check-ci-requirements.sh"* ]]; then
+    pass "the default scan of the repository excludes the guard and the two fixture-text test scripts"
   else
     fail "the default scan of the repository lists the guard or a fixture-text test script"
   fi
   # Every other script that a workflow runs from the tests directory is scanned.
   missing_tests=""
-  for t in test-download-verified.sh test-installers.sh test-install-uv.sh; do
+  for t in test-download-verified.sh test-installers.sh test-install-uv.sh test-install-helm-chart.sh; do
     if [[ "$listed" != *"/.github/scripts/tests/${t}"* ]]; then missing_tests="${missing_tests} ${t}"; fi
   done
   if [[ -z "$missing_tests" ]]; then pass "the default scan of the repository lists the other test scripts"; else fail "the default scan does not list:${missing_tests}"; fi

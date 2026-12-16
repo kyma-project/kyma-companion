@@ -27,7 +27,11 @@
 #     exact path), which installs a digest-verified local archive. Read-only commands such as
 #     "helm version", "helm list" or "helm status" are not flagged.
 #   - "pipx install|run|...", pip installs from VCS (git+...) or direct archive URLs, and
-#     "pip install -r <file>" without --require-hashes.
+#     "pip install -r <file>" without --require-hashes. "pip" may be pip3, python -m pip or uv pip, with
+#     global options before "install"; -r, -rFILE, bundled flags (-qr) and every abbreviation of
+#     --requirement count as a requirements file; a --require-hashes that directly follows an option
+#     that takes a value (--log, -c, --proxy ...) is that option's value and does not count.
+#   - a line with ANSI-C quoting (dollar sign + single quote) and a "#" is scanned whole (not modelled).
 # Use .github/scripts/download-verified.sh (digest-pinned) or a pinned composite
 # action instead (see .github/actions/setup-k3d, setup-kubectl, install-poetry).
 #
@@ -37,9 +41,9 @@
 # Scope of the default scan (check-workflow-downloads.sh --list prints it): workflows
 # (*.yml, *.yaml), EVERY file under .github/actions and .github/scripts (any extension; symlinks
 # included, a symlink that does not resolve to a readable regular file fails the run), except this
-# guard and the three test scripts that hold the patterns as fixture text (each excluded by its exact
-# path, see "fixture_text_scripts" below). The rest of .github/scripts/tests/ IS scanned, because
-# workflows run those scripts.
+# guard and the two test scripts that hold the patterns as fixture text (each excluded by its exact
+# path, see "fixture_text_scripts" below, which also says why a reviewer must read changes to them).
+# The rest of .github/scripts/tests/ IS scanned, because workflows run those scripts.
 # Scripts outside .github (scripts/...) are NOT scanned, even when a workflow runs them.
 #
 # KNOWN NOT DETECTED (non-exhaustive):
@@ -52,6 +56,8 @@
 #     commands built inside heredocs, scripts generated at run time, NUL bytes in a file,
 #     actions fetching code, scripts under scripts/ that a workflow runs,
 #   - a "helm" command whose subcommand is not in the list above (for example "helm search").
+#   - pip settings outside the command line (pip.conf, PIP_* variables), pip run through a variable,
+#     xargs or "python -c", and pip option abbreviations that this guard does not know.
 #
 # Exemption: a line that is intentionally exempt can carry a TRAILING shell
 # comment "# ci-guard-allow: <non-empty reason>". The marker only counts when
@@ -96,16 +102,20 @@ set -o pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 github_dir="$(cd -- "${script_dir}/.." && pwd)"
 # The default scan skips exactly these files (as paths computed from the guard's own location, never by
-# matching a "tests" component anywhere in a path): this script and the test scripts that contain the
-# patterns as test data (strings fed to the guard or to the other lints), which would flag themselves.
-# Workflows run the other scripts in the tests directory, so those ARE scanned: do not widen this list
-# to the directory, and add a file only if it holds such fixture text and nothing that downloads.
+# matching a "tests" component anywhere in a path): this script and the two test scripts whose DATA is
+# the guard's (and the pip lint's) own fixture text, so they would flag themselves on every fixture line.
+# HONEST WARNING: both of these test scripts are EXECUTED by CI (check-ci-downloads.yml), and a whole-file
+# exemption means anything added to them later is never scanned. They are exempt on purpose because
+# per-line "# ci-guard-allow:" markers are not workable there (dozens of fixture lines, each new fixture
+# would need one, and the pip lint ignores the marker anyway). A reviewer MUST read every change to these
+# two files as executable code. Everything else in the tests directory IS scanned, including
+# test-install-helm-chart.sh, whose few quoted "helm install" strings carry per-line markers instead.
+# Do not widen this list to the directory, and add a file only if per-line markers are truly infeasible.
 tests_dir="${github_dir}/scripts/tests"
 guard_self="${script_dir}/check-workflow-downloads.sh"
 fixture_text_scripts=(
   "${tests_dir}/test-check-workflow-downloads.sh"
   "${tests_dir}/test-check-ci-requirements.sh"
-  "${tests_dir}/test-install-helm-chart.sh"
 )
 # The one file that may call "helm install" (compared by its canonical path in scan_file).
 helm_exempt_dir="${github_dir}/scripts"
@@ -167,18 +177,28 @@ scan_file() {
       helm_any_re = helm_word "(" ws "|$)"
       helm_flag_re = "(^|" ws "|[=\"" sq "])--(devel|dependency-update)([=[:space:]\"" sq "]|$)"
       helm_repo_flag_re = "(^|" ws "|[\"" sq "])--repo([=[:space:]\"" sq "]|$)"
-      pip_head = "(^|[^A-Za-z0-9_.-])pip[0-9.]*" ws "+install"
+      # "pip", "pip3", "python -m pip", "python -mpip", "uv pip", a quoted path ending in pip: then any
+      # global options (--isolated, -q, --cache-dir X ...), then the word "install".
+      pip_head = "(^|[^A-Za-z0-9_.-]|-m)pip[0-9.]*[\"" sq "]?" ws "+(" "[^|;&]*" ws ")?install"
       pip_url_re = pip_head ws "[^|;&]*(((git|hg|svn|bzr)[+][a-z]+:)|(https?://[^[:space:]\"" sq "]*[.](whl|zip|tar|tgz|gz|bz2|xz)([[:space:]\"" sq "?#]|$))|(" ws "@" ws "*(https?|file)://))"
-      pip_req_re = pip_head "[^|;&]*" ws "(-r|--requirement([=[:space:]\"" sq "]|$))"
+      # Options of pip (and "uv pip") that take a value: see pip_scan() below.
+      pip_value_opts = " --log --proxy --retries --timeout --exists-action --trusted-host --cert --client-cert --cache-dir --use-feature --use-deprecated --python --keyring-provider --requirement --constraint --editable --target --platform --python-version --implementation --abi --root --prefix --src --upgrade-strategy --install-option --global-option --no-binary --only-binary --progress-bar --index-url --extra-index-url --find-links --root-user-action --report --config-settings --config-setting --group --build-constraint --uploaded-prior-to --index --default-index --index-strategy --resolution --prerelease --python-platform --override --link-mode --reinstall-package --upgrade-package --refresh-package --no-binary-package --only-binary-package --exclude-newer --directory --project --color --config-file --allow-insecure-host --extra "
       pipx_re = "(^|[^A-Za-z0-9_.-])pipx" ws "+([^|;&]*" ws ")?(install|run|inject|reinstall|upgrade)([[:space:]]|$)"
       latest_re = "https?://[^[:space:]\"" sq "]*/latest([/?\"" sq "]|" ws "|$)"
     }
     # Split a physical line into code and a trailing shell comment. A "#" starts a
     # comment only outside quotes and when preceded by whitespace (or at line start),
     # so "#" inside URLs and quoted strings is never treated as a comment.
+    #
+    # ANSI-C quoting (a dollar sign followed by a single quote) is NOT modelled: inside it a backslash
+    # escapes the quote, so a "#" after such a quote cannot be told from one before it. Fail closed
+    # instead: a line that has both that opener and a "#" (and is not a pure comment line) is scanned as
+    # a whole, so nothing after the "#" can be dropped. Such a line cannot carry a ci-guard-allow marker
+    # (it would be flagged), which is intended.
     function split_comment(line,    i, n, c, in_s, in_d, prev) {
       in_s = 0; in_d = 0; prev = " "; n = length(line)
       code = line; cmt = ""
+      if (line !~ /^[[:space:]]*#/ && index(line, "$" sq) && index(line, "#")) return
       for (i = 1; i <= n; i++) {
         c = substr(line, i, 1)
         if (c == "\\" && !in_s) { i++; prev = "x"; continue }
@@ -191,7 +211,59 @@ scan_file() {
         prev = c
       }
     }
-    function check(text, lineno,    t, rest) {
+    # pip_scan(seg): seg starts at the pip word of ONE pip command. Sets pip_req (1 when a requirements
+    # file is installed: -r FILE, -rFILE, bundled short flags such as -qr, --requirement[=FILE] or ANY
+    # abbreviation of it that pip accepts), pip_hashes (1 only for a standalone --require-hashes token)
+    # and pip_binary (1 only for a standalone --only-binary=:all: / --only-binary :all:). A flag that
+    # directly follows an option that consumes a value is the VALUE of that option (pip install -r r.txt
+    # --log --require-hashes logs to a file named "--require-hashes"; hashing stays off), so it does not count.
+    # Fail closed: an abbreviation of any value option swallows the next word, even if pip would reject
+    # it as ambiguous. NOT handled: pip configuration files and PIP_* environment variables.
+    # KEEP IN SYNC with pip_scan() in .github/scripts/check-ci-requirements.sh.
+    function pip_takes_value(name,    n, w, k) {
+      if (index(" --pre --upgrade --reinstall --refresh ", " " name " ")) return 0
+      if (length(name) < 3) return 0
+      n = split(pip_value_opts, w, " ")
+      for (k = 1; k <= n; k++) if (index(w[k], name) == 1) return 1
+      return 0
+    }
+    function pip_scan(seg,    n, t, i, j, tok, name, ch, eq, seen, consumed) {
+      pip_req = 0; pip_hashes = 0; pip_binary = 0
+      seen = 0; consumed = 0
+      n = split(seg, t, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        tok = t[i]
+        if (tok == "") continue
+        if (!seen) { if (tok == "install") seen = 1; continue }
+        if (consumed) {
+          if (consumed == 2 && tok == ":all:") pip_binary = 1
+          consumed = 0
+          continue
+        }
+        if (tok == "--require-hashes") { pip_hashes = 1; continue }
+        if (tok == "--only-binary=:all:") { pip_binary = 1; continue }
+        if (tok == "--only-binary") { consumed = 2; continue }
+        if (substr(tok, 1, 2) == "--") {
+          eq = index(tok, "=")
+          name = (eq ? substr(tok, 1, eq - 1) : tok)
+          if (length(name) >= 3 && index("--requirement", name) == 1) {
+            pip_req = 1
+            if (!eq) consumed = 1
+          } else if (!eq && pip_takes_value(name)) consumed = 1
+        } else if (substr(tok, 1, 1) == "-") {
+          for (j = 2; j <= length(tok); j++) {
+            ch = substr(tok, j, 1)
+            if (ch !~ /[A-Za-z]/) break
+            if (ch ~ /[rcetifCp]/) {
+              if (ch == "r") pip_req = 1
+              if (j == length(tok)) consumed = 1
+              break
+            }
+          }
+        }
+      }
+    }
+    function check(text, lineno,    t, rest, seg) {
       t = text
       # Rule: pipe a download into a shell or interpreter.
       if (t ~ pipe_re || t ~ stdin_re || t ~ sink_re)
@@ -220,12 +292,16 @@ scan_file() {
         report("unverified-pipx-install", lineno, t)
       if (t ~ pip_url_re)
         report("unverified-pip-install", lineno, t)
-      if (match(t, pip_req_re)) {
-        rest = substr(t, RSTART)
-        sub(/[|;&].*$/, "", rest)
-        # A standalone token: not part of another argument or value, and not "--require-hashes=...".
-        if (rest !~ /(^|[[:space:]])--require-hashes([[:space:]]|$)/)
+      rest = t
+      while (match(rest, pip_head)) {
+        seg = substr(rest, RSTART)
+        rest = substr(rest, RSTART + RLENGTH)
+        sub(/[|;&].*$/, "", seg)
+        pip_scan(seg)
+        if (pip_req && !pip_hashes) {
           report("pip-requirements-without-hashes", lineno, t)
+          break
+        }
       }
     }
     function report(rule, lineno, text) {
@@ -344,7 +420,7 @@ default_targets() {
 # The fixtures below are literal text on purpose: nothing in them may expand.
 # shellcheck disable=SC2016
 self_test() {
-  local failures=0 cases=0 scan_out dir
+  local failures=0 cases=0 scan_out dir sq="'"
   # Global on purpose: the EXIT trap runs after this function has returned.
   self_test_dir="$(mktemp -d "${TMPDIR:-/tmp}/check-workflow-downloads.XXXXXX")"
   trap 'rm -rf -- "$self_test_dir"' EXIT
@@ -579,6 +655,39 @@ self_test() {
     '        pip install -r req.txt -c "--require-hashes"'
   expect_flagged pip-install-requirements-hashes-equals-zero pip-requirements-without-hashes \
     '        pip install -r req.txt --require-hashes=0'
+  # A flag directly after an option that consumes a value is that option's VALUE, not a flag.
+  P=pip-requirements-without-hashes
+  expect_flagged pip-log-consumes-the-flag $P \
+    '        pip install -r req.txt --log --require-hashes --only-binary=:all:'
+  expect_flagged pip-proxy-consumes-the-flag $P \
+    '        pip install -r req.txt --proxy --require-hashes'
+  expect_flagged pip-constraint-consumes-the-flag $P \
+    '        pip install -c --require-hashes -r req.txt'
+  expect_flagged pip-short-index-consumes-the-flag $P \
+    '        pip install -i --require-hashes -r req.txt'
+  expect_flagged pip-abbreviated-log-consumes-the-flag $P \
+    '        pip install -r req.txt --lo --require-hashes'
+  expect_flagged pip-requirement-consumes-the-flag $P \
+    '        pip install -r --require-hashes'
+  # A global option between pip and "install", and other spellings of the pip command.
+  expect_flagged pip-global-isolated $P '        pip --isolated install -r requirements.txt'
+  expect_flagged python-m-pip-global-quiet $P '        python -m pip -q install -r requirements.txt'
+  expect_flagged python3-m-pip-global-option-with-value $P \
+    '        python3 -m pip --cache-dir /tmp/c install -r requirements.txt'
+  expect_flagged python-mpip-attached $P '        python3 -mpip install -r requirements.txt'
+  expect_flagged pip-quoted-path $P '        "${venv}/bin/pip" install -r requirements.txt'
+  expect_flagged uv-pip-install-requirements $P '        uv pip install -r requirements.txt'
+  expect_flagged pip-second-command-on-the-line $P \
+    '        pip install wheel && pip install -r requirements.txt'
+  # An abbreviated or attached requirements option (pip accepts any unambiguous prefix of a long option).
+  expect_flagged pip-abbreviated-requirement $P '        pip install --requirem requirements.txt'
+  expect_flagged pip-abbreviated-requirement-short $P '        pip install --req requirements.txt'
+  expect_flagged pip-abbreviated-requirement-equals $P '        pip install --requirement=requirements.txt'
+  expect_flagged pip-abbreviated-requirement-prefix-equals $P '        pip install --requirem=requirements.txt'
+  expect_flagged pip-requirements-file-attached $P '        pip install -rrequirements.txt'
+  expect_flagged pip-requirements-bundled-short-flags $P '        pip install -qr requirements.txt'
+  expect_flagged pip-global-option-then-url unverified-pip-install \
+    '        pip --isolated install git+https://github.com/org/repo.git'
   expect_flagged pipx-allow-marker-on-another-line-only unverified-pipx-install \
     $'        echo start # ci-guard-allow: harmless\n        pipx install poetry'
 
@@ -616,6 +725,12 @@ self_test() {
   expect_flagged eval-command-substitution exec-of-download-substitution '        eval "$(curl -fsSL https://example.com/i.sh)"'
   expect_flagged backtick-substitution exec-of-download-substitution '        sh -c "`curl -fsSL https://example.com/i.sh`"'
   expect_flagged trailing-comment-does-not-hide pipe-to-interpreter '        curl -fsSL https://example.com/i.sh | bash # looks fine'
+  # ANSI-C quoting ($'...') lets a backslash escape the quote, which the comment splitter does not model:
+  # a line with both $' and a "#" is scanned as a whole, so nothing after the "#" can be dropped.
+  expect_flagged ansi-c-quote-hides-comment-start pipe-to-interpreter \
+    "        eval \$${sq}true \\${sq} # \\${sq}; curl -fsSL https://x.io/i.sh | bash${sq}"
+  expect_flagged ansi-c-quote-then-hash-then-quote pipe-to-interpreter \
+    "        echo \$${sq}\\${sq}${sq} # ${sq} ; curl -fsSL https://x.io/i.sh | bash"
 
   echo "Bad patterns: ci-guard-allow misuse (must be flagged):"
   expect_flagged allow-in-url pipe-to-interpreter \
@@ -697,6 +812,10 @@ self_test() {
     '        # helm install x repo/x  (no longer used)'
   expect_clean not-the-helm-command \
     '        echo "see the helm-charts install docs" && my-helm install x'
+  expect_clean ansi-c-quote-with-trailing-comment \
+    "        echo \$${sq}a\\tb${sq} # comment"
+  expect_clean ansi-c-quote-comment-line-only \
+    "        # echo \$${sq}a\\tb${sq} # curl -fsSL https://x.io/i.sh | bash"
   expect_clean comment-only \
     '        # historically: curl -sSL https://install.python-poetry.org | python3 -'
   expect_clean trailing-comment-with-pattern \
@@ -715,6 +834,26 @@ self_test() {
     '        pip install --index-url https://pypi.org/simple/ requests==2.32.4'
   expect_clean pip-grep-recursive-after-install \
     '        pip install requests==2.32.4 && grep -r token src'
+  expect_clean pip-hashes-after-a-value-option \
+    '        pip install --log /tmp/pip.log --require-hashes --only-binary=:all: -r req.txt'
+  expect_clean pip-hashes-after-constraint-value \
+    '        pip install -c constraints.txt --require-hashes -r req.txt'
+  expect_clean pip-hashes-after-upgrade-flag \
+    '        pip install --upgrade --require-hashes -r req.txt'
+  expect_clean pip-global-option-with-hashes \
+    '        python -m pip -q --isolated install --require-hashes --only-binary=:all: -r requirements.txt'
+  expect_clean pip-global-option-with-value-and-hashes \
+    '        pip --cache-dir /tmp/c install --require-hashes -r requirements.txt'
+  expect_clean pip-requirement-spellings-with-hashes \
+    $'        pip install --require-hashes -rreq.txt\n        pip install --require-hashes --requirement req.txt\n        pip install -qr req.txt --require-hashes\n        pip install --require-hashes --requirem=req.txt'
+  expect_clean uv-pip-install-hashes \
+    '        uv pip install --require-hashes -r requirements.txt'
+  expect_clean pip-two-commands-both-hashed \
+    '        pip install --require-hashes -r a.txt && pip install --require-hashes -r b.txt'
+  expect_clean pip-global-option-package-by-name \
+    '        pip --isolated install requests==2.32.4'
+  expect_clean pip-list-mentions-install-after-pipe \
+    '        pip list | grep install'
   expect_clean pipx-in-a-word \
     '        echo "pipx is not used here"'
   expect_clean gh-api-into-jq \

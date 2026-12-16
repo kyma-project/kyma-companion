@@ -116,15 +116,77 @@ normalized_pins() {
 # an option (a YAML folded scalar, "run: >", has no backslashes).
 pip_commands() {
   awk -v file="$1" '
-    function check(t, lineno,    seg) {
-      if (match(t, /(^|[^A-Za-z0-9_.-])pip[0-9.]*[[:space:]]+install([[:space:]]|$)/)) {
-        seg = substr(t, RSTART)
+    BEGIN {
+      # "pip", "pip3", "python -m pip", "python -mpip", "uv pip", a quoted path ending in pip: then any
+      # global options (--isolated, -q, --cache-dir X ...), then the word "install".
+      pip_head = "(^|[^A-Za-z0-9_.-]|-m)pip[0-9.]*[\"\047]?[[:space:]]+([^|;&]*[[:space:]])?install([[:space:]]|$)"
+      # Options of pip (and "uv pip") that take a value: see pip_scan() below.
+      pip_value_opts = " --log --proxy --retries --timeout --exists-action --trusted-host --cert --client-cert --cache-dir --use-feature --use-deprecated --python --keyring-provider --requirement --constraint --editable --target --platform --python-version --implementation --abi --root --prefix --src --upgrade-strategy --install-option --global-option --no-binary --only-binary --progress-bar --index-url --extra-index-url --find-links --root-user-action --report --config-settings --config-setting --group --build-constraint --uploaded-prior-to --index --default-index --index-strategy --resolution --prerelease --python-platform --override --link-mode --reinstall-package --upgrade-package --refresh-package --no-binary-package --only-binary-package --exclude-newer --directory --project --color --config-file --allow-insecure-host --extra "
+    }
+    # pip_scan(seg): seg starts at the pip word of ONE pip command. Sets pip_req (1 when a requirements
+    # file is installed: -r FILE, -rFILE, bundled short flags such as -qr, --requirement[=FILE] or ANY
+    # abbreviation of it that pip accepts), pip_hashes (1 only for a standalone --require-hashes token)
+    # and pip_binary (1 only for a standalone --only-binary=:all: / --only-binary :all:). A flag that
+    # directly follows an option that consumes a value is the VALUE of that option (pip install -r r.txt
+    # --log --require-hashes logs to a file named "--require-hashes"; hashing stays off), so it does not count.
+    # Fail closed: an abbreviation of any value option swallows the next word, even if pip would reject
+    # it as ambiguous. NOT handled: pip configuration files and PIP_* environment variables.
+    # KEEP IN SYNC with pip_scan() in .github/scripts/check-workflow-downloads.sh.
+    function pip_takes_value(name,    n, w, k) {
+      if (index(" --pre --upgrade --reinstall --refresh ", " " name " ")) return 0
+      if (length(name) < 3) return 0
+      n = split(pip_value_opts, w, " ")
+      for (k = 1; k <= n; k++) if (index(w[k], name) == 1) return 1
+      return 0
+    }
+    function pip_scan(seg,    n, t, i, j, tok, name, ch, eq, seen, consumed) {
+      pip_req = 0; pip_hashes = 0; pip_binary = 0
+      seen = 0; consumed = 0
+      n = split(seg, t, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        tok = t[i]
+        if (tok == "") continue
+        if (!seen) { if (tok == "install") seen = 1; continue }
+        if (consumed) {
+          if (consumed == 2 && tok == ":all:") pip_binary = 1
+          consumed = 0
+          continue
+        }
+        if (tok == "--require-hashes") { pip_hashes = 1; continue }
+        if (tok == "--only-binary=:all:") { pip_binary = 1; continue }
+        if (tok == "--only-binary") { consumed = 2; continue }
+        if (substr(tok, 1, 2) == "--") {
+          eq = index(tok, "=")
+          name = (eq ? substr(tok, 1, eq - 1) : tok)
+          if (length(name) >= 3 && index("--requirement", name) == 1) {
+            pip_req = 1
+            if (!eq) consumed = 1
+          } else if (!eq && pip_takes_value(name)) consumed = 1
+        } else if (substr(tok, 1, 1) == "-") {
+          for (j = 2; j <= length(tok); j++) {
+            ch = substr(tok, j, 1)
+            if (ch !~ /[A-Za-z]/) break
+            if (ch ~ /[rcetifCp]/) {
+              if (ch == "r") pip_req = 1
+              if (j == length(tok)) consumed = 1
+              break
+            }
+          }
+        }
+      }
+    }
+    # check(t, lineno): every pip command of the joined text t that installs a requirements file must
+    # carry --require-hashes and --only-binary=:all: as real, standalone options.
+    function check(t, lineno,    rest, seg) {
+      rest = t
+      while (match(rest, pip_head)) {
+        seg = substr(rest, RSTART)
+        rest = substr(rest, RSTART + RLENGTH)
         sub(/[|;&].*$/, "", seg)
-        if (seg ~ /[[:space:]](-r([^A-Za-z-]|$)|--requirement([=[:space:]"\047]|$))/) {
-          # Each flag must be a standalone token, so it is a real option and not part of another
-          # argument or value (--log=/tmp/--require-hashes, -c "--require-hashes", --require-hashes=0).
-          if (seg !~ /(^|[[:space:]])--require-hashes([[:space:]]|$)/) printf "%s:%d: requirements-file install without --require-hashes:%s\n", file, lineno, seg
-          if (seg !~ /(^|[[:space:]])--only-binary(=|[[:space:]]+):all:([[:space:]]|$)/) printf "%s:%d: requirements-file install without --only-binary=:all::%s\n", file, lineno, seg
+        pip_scan(seg)
+        if (pip_req) {
+          if (!pip_hashes) printf "%s:%d: requirements-file install without --require-hashes:%s\n", file, lineno, seg
+          if (!pip_binary) printf "%s:%d: requirements-file install without --only-binary=:all::%s\n", file, lineno, seg
         }
       }
     }

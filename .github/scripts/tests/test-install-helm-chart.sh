@@ -141,15 +141,15 @@ if [[ "$chart_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "  ok   committ
 reset_logs
 check "positive control: matching digest installs the chart" 0 \
   run_chart redis-stack --release redis-stack --namespace redis --pins "$pins_good" -- --wait --set auth.enabled=false
-assert_present "positive control: helm install was called" "$HELM_LOG"
-assert_equal "helm saw exactly one install call and no other helm call" "$(grep -c '^helm ' "$HELM_LOG")" "1"
-install_line="$(grep '^helm install ' "$HELM_LOG" || true)"
+assert_present "positive control: helm install was called" "$HELM_LOG" # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
+assert_equal "helm saw exactly one install call and no other helm call" "$(grep -c '^helm ' "$HELM_LOG")" "1" # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
+install_line="$(grep '^helm install ' "$HELM_LOG" || true)" # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
 case "$install_line" in
-  "helm install redis-stack "*"/redis-stack-${chart_version}.tgz --namespace redis --wait --set auth.enabled=false") echo "  ok   helm install <release> <verified archive> --namespace redis --wait --set auth.enabled=false" ;;
+  "helm install redis-stack "*"/redis-stack-${chart_version}.tgz --namespace redis --wait --set auth.enabled=false") echo "  ok   helm install <release> <verified archive> --namespace redis --wait --set auth.enabled=false" ;; # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
   *) echo "  FAIL unexpected helm call: ${install_line}"; failures=$((failures + 1)) ;;
 esac
 assert_equal "helm received the verified bytes" "$(sed -n 's/^archive-sha256 //p' "$HELM_LOG")" "$fixture_digest"
-assert_equal "no helm repo call was made" "$(grep -c '^helm repo' "$HELM_LOG" || true)" "0"
+assert_equal "no helm repo call was made" "$(grep -c '^helm repo' "$HELM_LOG" || true)" "0" # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
 assert_equal "temp directory is removed after success" "$(ls -A "$tmp_root")" ""
 assert_equal "curl is called with -q first (ignores ~/.curlrc)" "$(head -n 1 "$CURL_ARGS_LOG")" "-q"
 assert_equal "download URL is the fixed-version release URL" "$(tail -n 1 "$CURL_ARGS_LOG")" \
@@ -222,7 +222,7 @@ assert_absent "usage errors: nothing downloaded" "$CURL_ARGS_LOG"
 assert_absent "usage errors: helm was never called" "$HELM_LOG"
 
 # --- extra helm arguments that would change which chart is installed are refused ------------
-for bad_arg in --repo=https://evil.example/charts --version=9.9.9 --devel --dependency-update oci://ghcr.io/org/x https://evil.example/x.tgz ./other.tgz --keyring=/tmp/k; do
+for bad_arg in --repo=https://evil.example/charts --version=9.9.9 --devel --dependency-update oci://ghcr.io/org/x https://evil.example/x.tgz ./other.tgz --keyring=/tmp/k; do # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
   reset_logs
   check "extra argument '${bad_arg}' is refused" 1 run_chart redis-stack --release r --namespace redis --pins "$pins_good" -- --wait "$bad_arg"
   assert_absent "extra argument '${bad_arg}': nothing downloaded" "$CURL_ARGS_LOG"
@@ -230,7 +230,7 @@ for bad_arg in --repo=https://evil.example/charts --version=9.9.9 --devel --depe
 done
 reset_logs
 check "separate --repo value is refused" 1 run_chart redis-stack --release r --namespace redis --pins "$pins_good" -- --repo https://evil.example/charts
-assert_absent "separate --repo value: helm was never called" "$HELM_LOG"
+assert_absent "separate --repo value: helm was never called" "$HELM_LOG" # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
 
 # --- download failure: no install ------------------------------------------------------------
 cat >"${work}/failing-curl" <<'EOF2'
@@ -251,7 +251,7 @@ failhelm_dir="${work}/failhelm"
 mkdir -p "$failhelm_dir"
 printf '#!/bin/sh\nexit 1\n' >"${failhelm_dir}/helm"
 chmod +x "${failhelm_dir}/helm"
-check "a failing helm install fails the script" 1 env TMPDIR="$tmp_root" PATH="${failhelm_dir}:${stub_dir}:${PATH}" "$install_chart" redis-stack --release r --namespace redis --pins "$pins_good"
+check "a failing helm install fails the script" 1 env TMPDIR="$tmp_root" PATH="${failhelm_dir}:${stub_dir}:${PATH}" "$install_chart" redis-stack --release r --namespace redis --pins "$pins_good" # ci-guard-allow: test text only, helm here is a recording stub and never installs anything
 
 echo
 if [[ "$failures" -gt 0 ]]; then

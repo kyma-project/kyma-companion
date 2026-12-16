@@ -162,7 +162,15 @@ jobs:
         run: |
           set -o errexit -o nounset -o pipefail
           bin_dir="${RUNNER_TEMP}/ci-tools/uv-bin"
-          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/pins.env)"
+          pins=.github/ci-tools/pins.env
+          # Parsed as data: exactly one line per key (a duplicated key must fail, not print two lines).
+          pin() {
+            local n
+            n="$(grep -c "^$1=" "$pins" || true)"
+            [[ "$n" == "1" ]] || { echo "$1 must be set exactly once in ${pins}" >&2; exit 1; }
+            sed -n "s/^$1=//p" "$pins"
+          }
+          version="$(pin UV_VERSION)"
 
           reported="$(uv --version)"
           echo "uv --version: ${reported}"
