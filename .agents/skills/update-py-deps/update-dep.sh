@@ -28,7 +28,10 @@ locked_version() {
 }
 
 OLD="$(locked_version "$PKG_LOCK")"
-uv add --bounds major "$PKG_SPEC" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
+# "uv add" re-resolves with the existing uv.lock as a preference and keeps the locked version while it still
+# satisfies the requirement, so ask for an upgrade of the target package explicitly (it is also needed when
+# PKG_SPEC is a bare name, which the --bounds major default then writes as ">=X.Y.Z,<NEXT_MAJOR").
+uv add --upgrade-package "$PKG" --bounds major "$PKG_SPEC" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
 NEW="$(locked_version "$PKG_LOCK")"
 uv run poe pre-commit-check
 git add -A
