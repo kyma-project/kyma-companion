@@ -22,7 +22,7 @@ spec:
   resourceConfiguration:
     function:
       profile: S
-  runtime: nodejs20
+  runtime: nodejs24
   source:
     inline:
       dependencies: "hakuna matata"

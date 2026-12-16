@@ -29,6 +29,7 @@ jobs:
   build:
     name: build-${{ github.ref_name }} # The release pipeline will check the status of this job by this name format (e.g. build-1.0.1).
     needs: compute-tags
+    # Keep @main: the image-builder auth checks the OIDC job_workflow_ref claim for ...image-builder.yml@refs/heads/main, so a SHA pin fails with a GCP 403.
     uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
     with:
       name: kyma-companion
@@ -40,6 +41,7 @@ jobs:
   build-indexer:
     name: build-indexer-${{ github.ref_name }}
     needs: compute-tags
+    # Keep @main: the image-builder auth checks the OIDC job_workflow_ref claim for ...image-builder.yml@refs/heads/main, so a SHA pin fails with a GCP 403.
     uses: kyma-project/test-infra/.github/workflows/image-builder.yml@main
     with:
       name: kyma-companion-indexer

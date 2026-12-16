@@ -192,7 +192,7 @@ metadata:
   labels:
     app: restapi
 spec:
-  runtime: nodejs20
+  runtime: nodejs24
   source:
     inline:
       dependencies: |-
