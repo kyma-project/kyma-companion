@@ -73,4 +73,8 @@ jobs:
         working-directory: tests/blackbox
         run: |
           uv run --no-sync python --version
-          ! uv run --no-sync python -c "import IPython" 2>/dev/null
+          # A negated command ("! cmd") never aborts the step under "set -e", so check it explicitly.
+          if uv run --no-sync python -c "import IPython" 2>/dev/null; then
+            echo "IPython must not be installed with --no-dev" >&2
+            exit 1
+          fi

@@ -50,6 +50,17 @@ jobs:
       # The uv image is pinned by tag AND by the digest of its multi-arch index (UV_IMAGE_INDEX_SHA256),
       # both from the pins file. Every uv reference in the Dockerfiles must be exactly that COPY line, so
       # a stale or zeroed digest, "uv:latest" or any other uv image reference is caught here, offline.
+      # CI does NOT check that the digest belongs to the tag (repo policy: expected digests are never
+      # fetched at CI run time): whoever bumps uv verifies that by hand (see .github/ci-tools/pins.env).
+      #
+      # This is a fail-closed LINT, not a proof. Backslash-continued lines are joined first, then every
+      # instruction (comment-only lines excluded) is checked. A violation is: any mention of "astral"
+      # (astral-sh, astral.sh, ...) outside the one pinned COPY; a FROM image or "--from=" reference that
+      # contains a variable, looks like uv, or is a stage built from such a FROM; a pip/pipx install of
+      # uv or uvx, "uv tool install|run", "uv self update" or a "uvx" command.
+      # NOT detected: uv obtained from a mirror whose name has no "astral" or "uv" in it, other package
+      # managers (apk, brew, cargo, npm), a package name assembled from variables, --build-context or
+      # --build-arg overrides given on the build command line, and base64 or generated scripts.
       - name: Check that the Dockerfiles use the pinned uv image
         run: |
           set -o errexit -o nounset -o pipefail
@@ -66,14 +77,71 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "malformed UV_VERSION in ${pins}"; exit 1; }
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "malformed UV_IMAGE_INDEX_SHA256 in ${pins} (sha256: and 64 lowercase hex digits)"; exit 1; }
           for f in Dockerfile doc_indexer/Dockerfile; do
-            # Every non-comment line that mentions the uv image must start with the exact pinned COPY,
-            # and there must be at least one.
             awk -v want="COPY --from=ghcr.io/astral-sh/uv:${version}@${digest} " '
-              $0 ~ /^[[:space:]]*#/ { next }
-              tolower($0) ~ /astral(-sh)?\/uv/ {
-                if (index($0, want) == 1) { ok++ } else { bad++; print FILENAME ":" NR ": unexpected uv image reference: " $0 }
+              BEGIN {
+                sq = "\047"
+                # "pip install ... uv", "pipx install uv", "python -m pip install -U 'uv==1'": any options between.
+                pip_uv = "(^|[^a-z0-9_.-])pip(x|[0-9.]*)[[:space:]]+([^|;&]*[[:space:]])?install[[:space:]]([^|;&]*[[:space:]])?[\"" sq "]?uvx?([^a-z0-9_.-]|$)"
+                uv_tool = "(^|[^a-z0-9_.-])uv[[:space:]]+([^|;&]*[[:space:]])?(tool[[:space:]]+(install|run)|self[[:space:]]+update)([^a-z0-9_.-]|$)"
+                uvx_cmd = "(^|[[:space:];&|(])uvx([[:space:]]|$)"
               }
-              END { if (!ok) print FILENAME ": no pinned uv COPY line"; exit (bad > 0 || !ok) }
+              function flag(why) { bad++; print FILENAME ":" start ": " why ": " s }
+              # A name that is uv itself (".../uv:tag", "uvx"), not "uvloop" or "tuv".
+              function uvname(x) { return tolower(x) ~ /(^|[^a-z0-9])uvx?([^a-z0-9]|$)/ }
+              function inspect(    l, n, w, i, img, alias, ref, lref, kind) {
+                l = tolower(s)
+                if (index(s, want) == 1) {
+                  # The exact pinned COPY; nothing else on the instruction may mention astral.
+                  if (substr(l, length(want) + 1) ~ /astral/) flag("astral reference after the pinned COPY")
+                  else ok++
+                  return
+                }
+                if (l ~ /astral/) flag("unexpected astral reference")
+                if (l ~ pip_uv) flag("pip installs uv")
+                if (l ~ uv_tool || l ~ uvx_cmd) flag("uv tool/uvx/self update")
+                n = split(s, w, /[[:space:]]+/)
+                kind = tolower(w[1])
+                if (kind == "from") {
+                  img = ""; alias = ""
+                  for (i = 2; i <= n; i++) {
+                    if (img == "" && w[i] ~ /^--/) continue
+                    if (img == "") { img = w[i]; continue }
+                    if (tolower(w[i]) == "as") alias = tolower(w[i + 1])
+                    break
+                  }
+                  if (img ~ /[$]/ || uvname(img)) {
+                    flag("FROM image built from a variable or looking like uv")
+                    if (alias != "") badstage[alias] = 1
+                  }
+                  if (alias != "") stage[alias] = 1
+                } else if (kind == "copy" || kind == "add") {
+                  for (i = 2; i <= n; i++) {
+                    if (tolower(w[i]) !~ /^--from=/) continue
+                    ref = w[i]; sub(/^--[^=]*=/, "", ref); lref = tolower(ref)
+                    if (lref in badstage) flag("--from a stage built from a flagged FROM")
+                    else if (ref ~ /[$]/) flag("--from built from a variable")
+                    else if (!(lref in stage) && uvname(ref)) flag("--from an external image looking like uv")
+                  }
+                }
+              }
+              {
+                line = $0
+                # Docker drops comment-only lines, also inside a continuation.
+                if (line ~ /^[[:space:]]*#/) next
+                if (buf == "") start = NR
+                cont = (line ~ /\\[[:space:]]*$/)
+                sub(/\\[[:space:]]*$/, "", line)
+                buf = (buf == "" ? line : buf " " line)
+                if (cont) next
+                s = buf; buf = ""
+                sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s)
+                if (s != "") inspect()
+              }
+              END {
+                if (buf != "") { s = buf; sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); if (s != "") inspect() }
+                if (!ok) print FILENAME ": no pinned uv COPY line"
+                exit (bad > 0 || !ok)
+              }
             ' "$f" || { echo "${f} must reference only ghcr.io/astral-sh/uv:${version}@${digest} (see .github/ci-tools/pins.env)"; exit 1; }
           done
 

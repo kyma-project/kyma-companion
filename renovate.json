@@ -100,6 +100,16 @@
       ]
     },
     {
+      "description": "uv is bumped manually together with .github/ci-tools/pins.env: Renovate cannot update that file, so a Dockerfile-only uv bump fails the uv pin check and would block the grouped Wolfi updates.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/astral-sh/uv"
+      ],
+      "enabled": false
+    },
+    {
       "description": "The wolfi-base digest changes daily, so a 4-day release age is never reached.",
       "matchDatasources": [
         "docker"
