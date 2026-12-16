@@ -16,6 +16,8 @@ def create_hana_connection(url: str, port: int, user: str, password: str) -> dba
             port=port,
             user=user,
             password=password,
+            encrypt=True,
+            sslValidateCertificate=True,
         )
         logger.info("Connected to HANA Cloud", extra={"url": url, "port": port, "user": user})
         return connection
