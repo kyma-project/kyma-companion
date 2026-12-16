@@ -1,5 +1,5 @@
-# Tests the install-uv script and composite action on a real runner and checks that the uv version
-# in the pins file and in the Dockerfiles stays the same.
+# Tests the install-uv script and composite action on a real runner and checks that the uv image
+# (version and index digest) in the pins file and in the Dockerfiles stays the same.
 
 name: "Test install-uv"
 
@@ -47,12 +47,34 @@ jobs:
       - name: Run tests
         run: .github/scripts/tests/test-install-uv.sh
 
-      - name: Check that the Dockerfiles use the pinned uv version
+      # The uv image is pinned by tag AND by the digest of its multi-arch index (UV_IMAGE_INDEX_SHA256),
+      # both from the pins file. Every uv reference in the Dockerfiles must be exactly that COPY line, so
+      # a stale or zeroed digest, "uv:latest" or any other uv image reference is caught here, offline.
+      - name: Check that the Dockerfiles use the pinned uv image
         run: |
-          version="$(sed -n 's/^UV_VERSION=//p' .github/ci-tools/pins.env)"
+          set -o errexit -o nounset -o pipefail
+          pins=.github/ci-tools/pins.env
+          # Parsed as data: exactly one line per key, strict value syntax.
+          pin() {
+            local n
+            n="$(grep -c "^$1=" "$pins" || true)"
+            [[ "$n" == "1" ]] || { echo "$1 must be set exactly once in ${pins}" >&2; exit 1; }
+            sed -n "s/^$1=//p" "$pins"
+          }
+          version="$(pin UV_VERSION)"
+          digest="$(pin UV_IMAGE_INDEX_SHA256)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "malformed UV_VERSION in ${pins}"; exit 1; }
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "malformed UV_IMAGE_INDEX_SHA256 in ${pins} (sha256: and 64 lowercase hex digits)"; exit 1; }
           for f in Dockerfile doc_indexer/Dockerfile; do
-            grep -q "^COPY --from=ghcr.io/astral-sh/uv:${version}@sha256:[0-9a-f]\{64\} " "$f" \
-              || { echo "${f} does not copy uv ${version} (see .github/ci-tools/pins.env)"; exit 1; }
+            # Every non-comment line that mentions the uv image must start with the exact pinned COPY,
+            # and there must be at least one.
+            awk -v want="COPY --from=ghcr.io/astral-sh/uv:${version}@${digest} " '
+              $0 ~ /^[[:space:]]*#/ { next }
+              tolower($0) ~ /astral(-sh)?\/uv/ {
+                if (index($0, want) == 1) { ok++ } else { bad++; print FILENAME ":" NR ": unexpected uv image reference: " $0 }
+              }
+              END { if (!ok) print FILENAME ": no pinned uv COPY line"; exit (bad > 0 || !ok) }
+            ' "$f" || { echo "${f} must reference only ghcr.io/astral-sh/uv:${version}@${digest} (see .github/ci-tools/pins.env)"; exit 1; }
           done
 
   action:
