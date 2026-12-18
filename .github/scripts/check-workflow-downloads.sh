@@ -41,8 +41,8 @@
 # Scope of the default scan (check-workflow-downloads.sh --list prints it): workflows
 # (*.yml, *.yaml), EVERY file under .github/actions and .github/scripts (any extension; symlinks
 # included, a symlink that does not resolve to a readable regular file fails the run), except this
-# guard and the two test scripts that hold the patterns as fixture text (each excluded by its exact
-# path, see "fixture_text_scripts" below, which also says why a reviewer must read changes to them).
+# guard and the one test script that holds the patterns as fixture text (excluded by its exact
+# path, see "fixture_text_scripts" below, which also says why a reviewer must read changes to it).
 # The rest of .github/scripts/tests/ IS scanned, because workflows run those scripts.
 # Scripts outside .github (scripts/...) are NOT scanned, even when a workflow runs them.
 #
@@ -80,8 +80,7 @@
 #     and say why in the reason. A pull request that adds one needs an explicit justification
 #     from its author and the approval of a reviewer who has read that reason. Prefer
 #     download-verified.sh, a pinned composite action or a pinned URL over an exemption.
-#   - Pins (versions and digests) are bumped as described in .github/ci-tools/pins.env and
-#     scripts/python/wait-for-commit-check/requirements.in.
+#   - Pins (versions and digests) are bumped as described in .github/ci-tools/pins.env.
 #
 # Usage:
 #   check-workflow-downloads.sh              scan the default files (see "Scope" above)
@@ -101,20 +100,19 @@ set -o pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 github_dir="$(cd -- "${script_dir}/.." && pwd)"
 # The default scan skips exactly these files (as paths computed from the guard's own location, never by
-# matching a "tests" component anywhere in a path): this script and the two test scripts whose DATA is
-# the guard's (and the pip lint's) own fixture text, so they would flag themselves on every fixture line.
-# HONEST WARNING: both of these test scripts are EXECUTED by CI (check-ci-downloads.yml), and a whole-file
-# exemption means anything added to them later is never scanned. They are exempt on purpose because
-# per-line "# ci-guard-allow:" markers are not workable there (dozens of fixture lines, each new fixture
-# would need one, and the pip lint ignores the marker anyway). A reviewer MUST read every change to these
-# two files as executable code. Everything else in the tests directory IS scanned, including
+# matching a "tests" component anywhere in a path): this script and the one test script whose DATA is
+# the guard's own fixture text, so it would flag itself on every fixture line.
+# HONEST WARNING: that test script is EXECUTED by CI (check-ci-downloads.yml), and a whole-file
+# exemption means anything added to it later is never scanned. It is exempt on purpose because
+# per-line "# ci-guard-allow:" markers are not workable there (dozens of fixture lines, and each new
+# fixture would need one). A reviewer MUST read every change to this
+# file as executable code. Everything else in the tests directory IS scanned, including
 # test-install-helm-chart.sh, whose few quoted "helm install" strings carry per-line markers instead.
 # Do not widen this list to the directory, and add a file only if per-line markers are truly infeasible.
 tests_dir="${github_dir}/scripts/tests"
 guard_self="${script_dir}/check-workflow-downloads.sh"
 fixture_text_scripts=(
   "${tests_dir}/test-check-workflow-downloads.sh"
-  "${tests_dir}/test-check-ci-requirements.sh"
 )
 # The one file that may call "helm install" (compared by its canonical path in scan_file).
 helm_exempt_dir="${github_dir}/scripts"
@@ -218,7 +216,6 @@ scan_file() {
     # --log --require-hashes logs to a file named "--require-hashes"; hashing stays off), so it does not count.
     # Fail closed: an abbreviation of any value option swallows the next word, even if pip would reject
     # it as ambiguous. NOT handled: pip configuration files and PIP_* environment variables.
-    # KEEP IN SYNC with pip_scan() in .github/scripts/check-ci-requirements.sh.
     function pip_takes_value(name,    n, w, k) {
       if (index(" --pre --upgrade --reinstall --refresh ", " " name " ")) return 0
       if (length(name) < 3) return 0
@@ -824,7 +821,7 @@ self_test() {
   expect_clean trailing-comment-with-pattern \
     '        echo hello # was: curl -sSL https://example.com/i.sh | bash'
   expect_clean pip-install-hashes \
-    '        python -m pip install --require-hashes -r scripts/python/wait-for-commit-check/requirements.txt'
+    '        python -m pip install --require-hashes -r requirements.txt'
   expect_clean pip-install-hashes-multiline \
     $'        "${venv_dir}/bin/python" -I -m pip install \\\n          --isolated --require-hashes --only-binary=:all: \\\n          -r "$requirements"'
   expect_clean pip-install-hashes-flag-last \
