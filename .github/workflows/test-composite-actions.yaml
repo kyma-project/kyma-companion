@@ -16,8 +16,21 @@ on:
 permissions: read-all
 
 jobs:
-  test-setup-poetry:
-    name: Test setup-poetry action
+  test-install-uv:
+    name: Test install-uv action
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run install-uv
+        uses: ./.github/actions/install-uv
+
+      - name: Verify uv is available
+        run: uv --version
+
+  test-setup-uv-python:
+    name: Test setup-uv-python action
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -27,17 +40,19 @@ jobs:
         id: python-version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Run setup-poetry
-        uses: ./.github/actions/setup-poetry
+      - name: Run setup-uv-python
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache-dependency-path: poetry.lock
 
-      - name: Verify Poetry is available
-        run: poetry --version
+      - name: Verify installation
+        run: |
+          uv --version
+          uv run --no-sync python --version
+          uv run --no-sync python -c "import sys; print(sys.prefix)"
 
-  test-install-poetry-deps:
-    name: Test install-poetry-deps action
+  test-setup-uv-python-subdirectory:
+    name: Test setup-uv-python action in a subdirectory
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -47,18 +62,19 @@ jobs:
         id: python-version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Run setup-poetry
-        uses: ./.github/actions/setup-poetry
+      - name: Run setup-uv-python
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache-dependency-path: tests/blackbox/poetry.lock
-
-      - name: Run install-poetry-deps
-        uses: ./.github/actions/install-poetry-deps
-        with:
           working-directory: tests/blackbox
-          args: "--with dev"
+          args: "--no-dev"
 
       - name: Verify installation
         working-directory: tests/blackbox
-        run: poetry run python --version
+        run: |
+          uv run --no-sync python --version
+          # A negated command ("! cmd") never aborts the step under "set -e", so check it explicitly.
+          if uv run --no-sync python -c "import IPython" 2>/dev/null; then
+            echo "IPython must not be installed with --no-dev" >&2
+            exit 1
+          fi

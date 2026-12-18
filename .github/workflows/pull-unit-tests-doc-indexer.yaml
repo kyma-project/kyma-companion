@@ -31,19 +31,11 @@ jobs:
           ../scripts/shell/extract-python-version.sh
           echo "Got PYTHON_VERSION=${PYTHON_VERSION}"
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        working-directory: ./doc_indexer
-        run: poetry install --with test
+          working-directory: ./doc_indexer
 
       - name: Run unit tests
         working-directory: ./doc_indexer
@@ -53,4 +45,4 @@ jobs:
           DOCS_PATH: "/test-data"
           DOCS_TABLE_NAME: "kc_pr_${{ github.event.pull_request.number }}"
         run: |
-          poetry run poe test-unit
+          uv run --no-sync poe test-unit

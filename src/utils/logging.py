@@ -75,7 +75,7 @@ def _configure_logging() -> None:
             # Use sys.stderr since logging isn't configured yet
             sys.stderr.write(
                 "WARNING: LOG_FORMAT=json specified but python-json-logger not installed. "
-                "Run 'poetry install' to enable JSON logging. Using standard format.\n"
+                "Run 'uv sync' to enable JSON logging. Using standard format.\n"
             )
             formatter = Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     elif format_type == "pretty":
