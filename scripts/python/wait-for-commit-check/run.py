@@ -1,13 +1,21 @@
 import datetime
+import json
 import os
+import re
 import sys
 import time
-
-import requests
+import urllib.error
+import urllib.request
+from email.message import Message
+from typing import IO
 
 ##############################################################################
 # NOTE: This script is used in the GitHub Actions workflow.
 # Make sure any changes are compatible with the existing workflows.
+#
+# It uses the Python standard library only, on purpose: the jobs that run it hold GITHUB_TOKEN and
+# other secrets, so no third-party package (and no requirements file to pin and hash) may be
+# installed for it. Keep it that way.
 ##############################################################################
 
 # This script waits for git check to be completed.
@@ -26,6 +34,30 @@ import requests
 # - TIMEOUT               - Timeout in seconds to wait for the check run to complete before failing.
 
 HTTP_OK = 200
+GITHUB_API = "https://api.github.com"
+REQUEST_TIMEOUT = 30  # seconds per API call, so a stalled connection cannot hang the job until its own timeout
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses redirects (they surface as HTTPError): urllib would re-send the Authorization header."""
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: Message, newurl: str
+    ) -> None:
+        """Never build a follow-up request."""
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def _next_link(link_header: str | None) -> str | None:
+    """Returns the URL of the rel="next" entry of a Link header, or None."""
+    # e.g. <https://api.github.com/...&page=2>; rel="next", <https://api.github.com/...&page=5>; rel="last"
+    for url, params in re.findall(r"<([^>]*)>([^<]*)", link_header or ""):
+        if re.search(r'rel\s*=\s*"?next"?(?![\w-])', params):
+            return url
+    return None
 
 
 def read_inputs() -> dict:
@@ -86,31 +118,41 @@ def print_inputs(inputs: dict) -> None:
     print("Interval : {}".format(inputs["interval"]), flush=True)
 
 
-def fetch_check_runs(repo: str, git_ref: str, token: str) -> dict:
+def fetch_check_runs(repo: str, git_ref: str, token: str, api_base: str = GITHUB_API) -> dict:
     """Fetches the check runs from GitHub (all pages)."""
     # https://docs.github.com/en/rest/checks/runs?apiVersion=2022-11-28#list-check-runs-for-a-git-reference
-    url = f"https://api.github.com/repos/{repo}/commits/{git_ref}/check-runs"
+    # GitHub's default page size is 30; repos with many parallel jobs can exceed that,
+    # causing the target check run to be silently missed. Fetch 100 per page (API max)
+    # and follow Link headers until all pages are consumed.
+    url = f"{api_base}/repos/{repo}/commits/{git_ref}/check-runs?per_page=100"
     req_headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "Authorization": f"Bearer {token}",
+        "User-Agent": "wait-for-commit-check",
     }
 
     print(f"Fetching check runs from {url}", flush=True)
     all_check_runs = []
-    next_url = url
-    # GitHub's default page size is 30; repos with many parallel jobs can exceed that,
-    # causing the target check run to be silently missed. Fetch 100 per page (API max)
-    # and follow Link headers until all pages are consumed.
-    params = {"per_page": 100}
+    next_url: str | None = url
     while next_url:
-        response = requests.get(next_url, headers=req_headers, params=params)
-        if response.status_code != HTTP_OK:
-            raise Exception(f"API call failed. Status code: {response.status_code}, {response.text}")
-        data = response.json()
-        all_check_runs.extend(data.get("check_runs", []))
-        next_url = response.links.get("next", {}).get("url")
-        params = {}  # next URL already contains pagination params
+        # The token is sent with every request, so only ever talk to the API itself.
+        if not next_url.startswith(f"{api_base}/"):
+            raise Exception(f"Refusing to follow a link outside of {api_base}: {next_url}")
+        request = urllib.request.Request(next_url, headers=req_headers)
+        try:
+            with _opener.open(request, timeout=REQUEST_TIMEOUT) as response:
+                status = response.status
+                body = response.read()
+                link_header = response.headers.get("Link")
+        except urllib.error.HTTPError as error:
+            raise Exception(
+                f"API call failed. Status code: {error.code}, {error.read().decode(errors='replace')}"
+            ) from error
+        if status != HTTP_OK:
+            raise Exception(f"API call failed. Status code: {status}, {body.decode(errors='replace')}")
+        all_check_runs.extend(json.loads(body).get("check_runs", []))
+        next_url = _next_link(link_header)
 
     return {"check_runs": all_check_runs}
 
