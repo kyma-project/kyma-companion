@@ -3,13 +3,12 @@
 # are verified on the PR branch before they are merged and become available via
 # the @main reference. It runs on pull_request only (no secrets, no
 # pull_request_target).
-# Which workflows use which form of the install actions:
-#   - local path (the action definition comes from the PR checkout): unit-test, lint-code,
-#     pull-lint-doc-indexer, pull-lint-tests-blackbox and release-unit-tests;
-#   - @main (the action definition and its pins are read from the base repository): the two
-#     pull_request_target workflows pull-integration-test and pull-tests-doc-indexer, the
-#     reusable workflows evaluation-test-reusable and e2e-tests-doc-indexer-reusable, and
-#     create-release.
+# Which workflows use which form of the actions:
+#   - local path (the action definition comes from the PR checkout): the workflows that install
+#     Python dependencies with setup-uv-python (unit-test, lint-code, pull-lint-*, pull-integration-test,
+#     pull-tests-doc-indexer, release-unit-tests and create-release);
+#   - @main (the action definition and its pins are read from the base repository): the reusable
+#     workflows evaluation-test-reusable and e2e-tests-doc-indexer-reusable.
 # Trigger: any change to a composite action under .github/actions/, to the scripts they call
 # (.github/scripts/) or to the pins (.github/ci-tools/).
 
@@ -89,3 +88,80 @@ jobs:
             echo "IPython must not be installed with --no-dev" >&2
             exit 1
           fi
+
+  test-setup-k3d-kubectl:
+    name: Test setup-k3d and setup-kubectl actions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run setup-kubectl
+        uses: ./.github/actions/setup-kubectl
+
+      - name: Run setup-k3d
+        uses: ./.github/actions/setup-k3d
+
+      - name: Verify the pinned tools are available
+        run: |
+          pins=.github/ci-tools/pins.env
+          # Parsed as data: exactly one line per key (a duplicated key must fail, not print two lines).
+          pin() {
+            local n
+            n="$(grep -c "^$1=" "$pins" || true)"
+            [[ "$n" == "1" ]] || { echo "$1 must be set exactly once in ${pins}" >&2; exit 1; }
+            sed -n "s/^$1=//p" "$pins"
+          }
+          k3d_pin="$(pin K3D_VERSION)"
+          kubectl_pin="$(pin KUBECTL_VERSION)"
+          if [ -z "$k3d_pin" ] || [ -z "$kubectl_pin" ]; then echo "ERROR: no k3d/kubectl pin found"; exit 1; fi
+          kubectl version --client
+          k3d version
+          # Whole-line matches: "v5.9.0" must not match "v5.9.01".
+          k3d version | grep -Fx -- "k3d version ${k3d_pin}"
+          kubectl version --client | grep -Fx -- "Client Version: ${kubectl_pin}"
+          [ "$(command -v k3d)" = "${RUNNER_TEMP}/ci-tools/bin/k3d" ]
+          [ "$(command -v kubectl)" = "${RUNNER_TEMP}/ci-tools/bin/kubectl" ]
+
+  test-setup-redis-stack:
+    name: Test setup-redis-stack action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run setup-kubectl
+        uses: ./.github/actions/setup-kubectl
+
+      - name: Run setup-k3d
+        uses: ./.github/actions/setup-k3d
+
+      - name: Create k3d cluster
+        run: k3d cluster create redis-action-test --agents=1
+
+      - name: Create redis namespace
+        run: kubectl create namespace redis
+
+      - name: Run setup-redis-stack
+        uses: ./.github/actions/setup-redis-stack
+
+      - name: Verify the pinned chart is installed and Redis is ready
+        run: |
+          pins=.github/ci-tools/pins.env
+          # Parsed as data: exactly one line per key (a duplicated key must fail, not print two lines).
+          pin() {
+            local n
+            n="$(grep -c "^$1=" "$pins" || true)"
+            [[ "$n" == "1" ]] || { echo "$1 must be set exactly once in ${pins}" >&2; exit 1; }
+            sed -n "s/^$1=//p" "$pins"
+          }
+          chart_pin="$(pin REDIS_STACK_CHART_VERSION)"
+          if [ -z "$chart_pin" ]; then echo "ERROR: no chart pin found"; exit 1; fi
+          helm list -n redis
+          helm list -n redis -o json | jq -e --arg chart "redis-stack-${chart_pin}" '.[] | select(.name == "redis-stack" and .chart == $chart and .status == "deployed")'
+          kubectl rollout status deployment/redis-stack -n redis --timeout=120s
+          # The action must not register the chart repository: Helm keeps registered repositories
+          # in this file, which does not exist (or has no redis-stack entry) when none was added.
+          repo_file="$(helm env HELM_REPOSITORY_CONFIG)"
+          if [ -f "$repo_file" ] && grep -q 'redis-stack' "$repo_file"; then echo "ERROR: the redis-stack chart repository was added"; exit 1; fi

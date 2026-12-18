@@ -310,7 +310,7 @@ if [[ "$guard" == "${repo_root}/.github/scripts/check-workflow-downloads.sh" ]];
     .github/workflows/lint-code.yml \
     .github/actions/setup-k3d/action.yml \
     .github/scripts/install-helm-chart.sh \
-    .github/scripts/install-poetry.sh; do
+    .github/scripts/install-uv.sh; do
     if [[ "$listed" != *"/${expected}"$'\n'* && "$listed" != *"/${expected}" ]]; then missing_in_list="${missing_in_list} ${expected}"; fi
   done
   if [[ "$rc" -eq 0 && -z "$missing_in_list" ]]; then

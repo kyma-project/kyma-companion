@@ -15,7 +15,7 @@
 #     or a backslash, or the next line STARTING with "|", as in a YAML folded scalar "run: >"),
 #   - executing a download via bash <(curl ...), source <(...), ". <(...)" or
 #     sh -c "$(curl ...)",
-#   - the install.python-poetry.org installer,
+#   - the remote install.python-poetry.org and astral.sh/uv/install* installer scripts,
 #   - fetches from moving branches (raw.githubusercontent.com/<owner>/<repo>/main/... and
 #     github.com/<owner>/<repo>/(raw|archive)/main/... for main, master, HEAD, develop, dev),
 #   - stable.txt / "latest" selectors for downloads,
@@ -33,7 +33,7 @@
 #     that takes a value (--log, -c, --proxy ...) is that option's value and does not count.
 #   - a line with ANSI-C quoting (dollar sign + single quote) and a "#" is scanned whole (not modelled).
 # Use .github/scripts/download-verified.sh (digest-pinned) or a pinned composite
-# action instead (see .github/actions/setup-k3d, setup-kubectl, install-poetry).
+# action instead (see .github/actions/setup-k3d, setup-kubectl, install-uv, setup-uv-python).
 #
 # A file that contains a bare carriage return (CR not followed by LF) is rejected with an error:
 # the guard cannot tell how a shell or YAML parser would split such a line.
@@ -80,8 +80,7 @@
 #     and say why in the reason. A pull request that adds one needs an explicit justification
 #     from its author and the approval of a reviewer who has read that reason. Prefer
 #     download-verified.sh, a pinned composite action or a pinned URL over an exemption.
-#   - Pins (versions and digests) are bumped as described in .github/ci-tools/pins.env,
-#     .github/ci-tools/poetry-requirements.in and
+#   - Pins (versions and digests) are bumped as described in .github/ci-tools/pins.env and
 #     scripts/python/wait-for-commit-check/requirements.in.
 #
 # Usage:
@@ -271,8 +270,8 @@ scan_file() {
       # Rule: execute the output of a download via process/command substitution.
       if (t ~ subst_re || t ~ dot_re)
         report("exec-of-download-substitution", lineno, t)
-      # Rule: the remote Poetry installer script.
-      if (t ~ /install\.python-poetry\.org/)
+      # Rule: the remote Poetry and uv installer scripts.
+      if (t ~ /install\.python-poetry\.org/ || t ~ /astral\.sh\/uv\/([^[:space:]\/]+\/)?install/)
         report("remote-installer", lineno, t)
       # Rule: moving branches as a download source.
       if (t ~ /raw\.githubusercontent\.com\/[^\/[:space:]]+\/[^\/[:space:]]+\/(refs\/heads\/)?(main|master|HEAD|develop|dev)\// || \
@@ -483,6 +482,10 @@ self_test() {
     '        curl -sSL https://install.python-poetry.org | python3 -'
   expect_flagged poetry-installer-rule remote-installer \
     '        curl -sSL https://install.python-poetry.org -o install.py'
+  expect_flagged uv-installer pipe-to-interpreter \
+    '        curl -LsSf https://astral.sh/uv/install.sh | sh'
+  expect_flagged uv-installer-rule remote-installer \
+    '        curl -LsSf https://astral.sh/uv/0.13.13/install.sh -o install.sh'
   expect_flagged k3d-installer pipe-to-interpreter \
     '        curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=${K3D_VERSION} bash'
   expect_flagged k3d-installer-branch moving-branch-download \
@@ -769,7 +772,7 @@ self_test() {
 
   echo "Good patterns (must not be flagged):"
   expect_clean composite-actions \
-    $'      - uses: ./.github/actions/setup-k3d\n      - uses: org/repo/.github/actions/setup-kubectl@main\n      - uses: ./.github/actions/install-poetry'
+    $'      - uses: ./.github/actions/setup-k3d\n      - uses: org/repo/.github/actions/setup-kubectl@main\n      - uses: ./.github/actions/setup-uv-python'
   expect_clean verified-download \
     $'        .github/scripts/download-verified.sh \\\n          --url https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 \\\n          --sha256 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0 \\\n          --output "$RUNNER_TEMP/bin/k3d"'
   expect_clean pinned-kubectl-url \
@@ -821,7 +824,7 @@ self_test() {
   expect_clean trailing-comment-with-pattern \
     '        echo hello # was: curl -sSL https://example.com/i.sh | bash'
   expect_clean pip-install-hashes \
-    '        python -m pip install --require-hashes -r .github/ci-tools/poetry-requirements.txt'
+    '        python -m pip install --require-hashes -r scripts/python/wait-for-commit-check/requirements.txt'
   expect_clean pip-install-hashes-multiline \
     $'        "${venv_dir}/bin/python" -I -m pip install \\\n          --isolated --require-hashes --only-binary=:all: \\\n          -r "$requirements"'
   expect_clean pip-install-hashes-flag-last \

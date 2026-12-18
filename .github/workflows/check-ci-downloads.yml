@@ -57,8 +57,8 @@ jobs:
       - name: Test digest verification helpers
         run: .github/scripts/tests/test-download-verified.sh
 
-      # Real install-ci-tool.sh / install-poetry.sh against pins and requirements copies with a
-      # changed digest/hash, duplicated pin keys and an inexact Poetry version, all offline.
+      # Real install-ci-tool.sh against pins copies with a changed digest, duplicated pin keys and
+      # unexpected files in the bin directory, all offline. (install-uv.sh is tested by test-install-uv.yaml.)
       - name: Test installer scripts
         run: .github/scripts/tests/test-installers.sh
 
@@ -68,14 +68,14 @@ jobs:
         run: .github/scripts/tests/test-install-helm-chart.sh
 
       # Static checks of the hash-pinned requirements: flags on every "pip install -r", hashes on every
-      # requirement, the Poetry pin against every poetry.lock header, .in against .txt.
+      # requirement, .in against .txt.
       - name: Check the pinned requirements
         run: .github/scripts/check-ci-requirements.sh
 
       - name: Test the requirements lint
         run: .github/scripts/tests/test-check-ci-requirements.sh
 
-      # The hashed requirements files must install with pip: this resolves every pin and compares the
+      # The hashed requirements file must install with pip: this resolves every pin and compares the
       # file hashes with PyPI (nothing is installed).
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -86,5 +86,3 @@ jobs:
         run: |
           python -m pip install --dry-run --disable-pip-version-check --require-hashes --only-binary=:all: \
             -r scripts/python/wait-for-commit-check/requirements.txt
-          python -m pip install --dry-run --disable-pip-version-check --require-hashes --only-binary=:all: \
-            -r .github/ci-tools/poetry-requirements.txt

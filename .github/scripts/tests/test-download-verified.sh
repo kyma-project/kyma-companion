@@ -7,7 +7,7 @@
 # the job fails BEFORE the payload could be executed, and that nothing is left
 # at the destination path.
 #
-# See also test-installers.sh (install-ci-tool.sh / install-poetry.sh).
+# See also test-installers.sh (install-ci-tool.sh).
 #
 # Usage: .github/scripts/tests/test-download-verified.sh
 ##############################################################################
@@ -21,7 +21,6 @@ tests_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 scripts="$(cd -- "${tests_dir}/.." && pwd)"
 dl="${scripts}/download-verified.sh"
 install_tool="${scripts}/install-ci-tool.sh"
-install_poetry="${scripts}/install-poetry.sh"
 
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
@@ -254,14 +253,6 @@ check "unsupported tool is rejected" 1 "$install_tool" helm --bin-dir "${work}/b
 if [[ "$(uname -s)/$(uname -m)" != "Linux/x86_64" ]]; then
   check "unsupported platform fails clearly" 1 "$install_tool" k3d --bin-dir "${work}/bin4"
 fi
-
-echo "install-poetry.sh:"
-printf 'poetry==2.5.1\n' >"${work}/req-nohash.txt"
-check "requirements without hashes are rejected" 1 "$install_poetry" --venv-dir "${work}/venv1" --requirements "${work}/req-nohash.txt"
-assert_absent "no venv created without hashes" "${work}/venv1"
-printf 'requests==2.0.0 \\\n    --hash=sha256:%s\n' "$good_digest" >"${work}/req-nopoetry.txt"
-check "requirements without a Poetry pin are rejected" 1 "$install_poetry" --venv-dir "${work}/venv2" --requirements "${work}/req-nopoetry.txt"
-assert_absent "no venv created without Poetry pin" "${work}/venv2"
 
 if ((failures > 0)); then
   echo "FAILED: ${failures} check(s)."
