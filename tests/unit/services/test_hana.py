@@ -4,7 +4,61 @@ from unittest.mock import MagicMock, patch
 import pytest
 from hdbcli import dbapi
 
-from services.hana import Hana, get_hana
+from services.hana import Hana, _get_hana_connection, get_hana
+
+
+@pytest.mark.parametrize(
+    "schema, expected_sql",
+    [
+        ("", None),
+        ("AIFORCE2", 'SET SCHEMA "AIFORCE2"'),
+        ("KC-ROTATED-15-12", 'SET SCHEMA "KC-ROTATED-15-12"'),
+        ('schema"name', 'SET SCHEMA "schema""name"'),
+        ('schema"; DROP TABLE kyma_docs; --', 'SET SCHEMA "schema""; DROP TABLE kyma_docs; --"'),
+    ],
+)
+def test_connection_uses_configured_schema(schema: str, expected_sql: str | None) -> None:
+    """Select the configured schema safely, without changing the login credentials."""
+    with (
+        patch("services.hana.dbapi.Connection") as connect,
+        patch("services.hana.DATABASE_SCHEMA", schema),
+        patch("services.hana.DATABASE_URL", "hana.example.com"),
+        patch("services.hana.DATABASE_PORT", 443),
+        patch("services.hana.DATABASE_USER", "new-user"),
+        patch("services.hana.DATABASE_PASSWORD", "test-password"),
+    ):
+        connection = connect.return_value
+        result = _get_hana_connection()
+
+    assert result is connection
+    connect.assert_called_once_with(address="hana.example.com", port=443, user="new-user", password="test-password")
+    if expected_sql is None:
+        connection.cursor.assert_not_called()
+    else:
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.execute.assert_called_once_with(expected_sql)
+        connection.cursor.return_value.__exit__.assert_called_once()
+    connection.close.assert_not_called()
+
+
+@pytest.mark.parametrize("failure_at", ["cursor", "execute"])
+def test_schema_selection_failure_closes_connection(failure_at: str) -> None:
+    """Do not return a connection using the wrong schema if schema selection fails."""
+    error = dbapi.Error(362, "invalid schema name")
+    with (
+        patch("services.hana.dbapi.Connection") as connect,
+        patch("services.hana.DATABASE_SCHEMA", "missing-schema"),
+    ):
+        connection = connect.return_value
+        if failure_at == "cursor":
+            connection.cursor.side_effect = error
+        else:
+            connection.cursor.return_value.__enter__.return_value.execute.side_effect = error
+        with pytest.raises(dbapi.Error) as raised:
+            _get_hana_connection()
+
+    assert raised.value is error
+    connection.close.assert_called_once_with()
 
 
 class TestHana:
