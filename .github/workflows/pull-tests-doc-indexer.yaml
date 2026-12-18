@@ -1,4 +1,4 @@
-name: Doc Indexer Tests
+name: Doc Indexer Integration Tests
 
 on:
   pull_request_target:
@@ -15,17 +15,10 @@ permissions: read-all
 jobs:
   tests:
     runs-on: ubuntu-latest
-    environment: ${{ matrix.env_name }}
+    environment: e2e
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - test-type: unit
-          - test-type: integration
-            env_name: e2e
-    name: Tests (${{ matrix.test-type }})
+    name: Tests (integration)
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,19 +39,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           working-directory: ./doc_indexer
 
-      - name: Run unit tests
-        if: matrix.test-type == 'unit'
-        working-directory: ./doc_indexer
-        env:
-          LOG_LEVEL: "DEBUG"
-          DOCS_SOURCES_FILE_PATH: "./docs_sources.json"
-          DOCS_PATH: "/test-data"
-          DOCS_TABLE_NAME: "kc_pr_${{ github.event.pull_request.number }}"
-        run: |
-          uv run --no-sync poe test-unit
-
       - name: Run integration tests
-        if: matrix.test-type == 'integration'
         working-directory: ./doc_indexer
         env:
           LOG_LEVEL: "DEBUG"
