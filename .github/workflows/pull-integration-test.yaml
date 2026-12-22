@@ -29,6 +29,7 @@ jobs:
           # Safe: the `environment: e2e` gate above requires codeowner approval before
           # this job runs, so secrets are never exposed to unreviewed fork code.
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       - name: Extract Python version
         run: ./scripts/shell/extract-python-version.sh
