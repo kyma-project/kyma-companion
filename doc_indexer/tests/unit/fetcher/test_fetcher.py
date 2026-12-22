@@ -5,6 +5,8 @@ from unittest.mock import Mock, patch
 import pytest
 from fetcher.fetcher import DocumentsFetcher
 
+from utils.utils import RepoNotFoundError
+
 pytestmark = pytest.mark.unit
 
 _SHA = "a" * 40
@@ -252,3 +254,45 @@ class TestDocumentsFetcher:
         download_repo_mock.assert_called_once_with(valid_source.url, given_tmp_dir)
         scroller_mock.assert_called_once()
         scroller_mock.return_value.scroll.assert_called_once()
+
+    def _make_fetcher(self, docs_sources_file_path):
+        with patch("fetcher.fetcher._empty_dir"), patch("os.makedirs"):
+            return DocumentsFetcher(
+                source_file=docs_sources_file_path,
+                output_dir="test/output_dir",
+                tmp_dir="test/tmp_dir",
+            )
+
+    def test_run_skips_source_when_repo_not_found(self, docs_sources_file_path, tmp_path):
+        # given: the first source is missing (404), the others succeed
+        fetcher = self._make_fetcher(docs_sources_file_path)
+        fetcher.output_dir = str(tmp_path)
+        fetcher.sources = fetcher.sources[:3]
+        missing, *remaining = fetcher.sources
+
+        def fake_fetch(source):
+            if source is missing:
+                raise RepoNotFoundError("failed to download: HTTP 404")
+            return {"name": source.name, "url": source.url, "commit": _SHA}
+
+        # when
+        with patch.object(fetcher, "fetch_documents", side_effect=fake_fetch), patch.object(fetcher, "clean"):
+            fetcher.run()
+
+        # then: manifest contains only the sources that were fetched
+        with open(os.path.join(str(tmp_path), "manifest.json"), encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        assert missing.name not in manifest
+        assert set(manifest) == {s.name for s in remaining}
+
+    def test_run_still_fails_on_other_errors(self, docs_sources_file_path, tmp_path):
+        # given: a non-404 failure
+        fetcher = self._make_fetcher(docs_sources_file_path)
+        fetcher.output_dir = str(tmp_path)
+
+        # when / then
+        with (
+            patch.object(fetcher, "fetch_documents", side_effect=RuntimeError("failed to download: HTTP 500")),
+            pytest.raises(RuntimeError, match="HTTP 500"),
+        ):
+            fetcher.run()
