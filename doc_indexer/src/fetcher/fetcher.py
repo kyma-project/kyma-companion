@@ -117,6 +117,10 @@ class DocumentsFetcher:
                 "audience": source.audience,
                 "doc_type": source.doc_type,
             }
+        if self.sources and not manifest:
+            # Every source was skipped. Fail here: otherwise the index task would delete the
+            # existing index and replace it with nothing.
+            raise RuntimeError(f"No documents were fetched: all {len(self.sources)} sources were not found: {skipped}")
         if skipped:
             logger.warning("Documents fetched, but some sources were skipped (not found)", extra={"skipped": skipped})
         else:

@@ -296,3 +296,19 @@ class TestDocumentsFetcher:
             pytest.raises(RuntimeError, match="HTTP 500"),
         ):
             fetcher.run()
+
+    def test_run_fails_when_all_sources_are_not_found(self, docs_sources_file_path, tmp_path):
+        # given: every source returns 404
+        fetcher = self._make_fetcher(docs_sources_file_path)
+        fetcher.output_dir = str(tmp_path)
+
+        # when / then: fail instead of producing an empty manifest, which would make the
+        # index task wipe the existing index and replace it with nothing
+        with (
+            patch.object(fetcher, "fetch_documents", side_effect=RepoNotFoundError("HTTP 404")),
+            patch.object(fetcher, "clean"),
+            pytest.raises(RuntimeError, match="No documents were fetched"),
+        ):
+            fetcher.run()
+
+        assert not os.path.exists(os.path.join(str(tmp_path), "manifest.json"))
