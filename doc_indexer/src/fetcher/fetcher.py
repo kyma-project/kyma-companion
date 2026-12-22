@@ -8,7 +8,7 @@ from fetcher.scroller import Scroller
 from fetcher.source import DocumentsSource, SourceType, get_documents_sources
 
 from utils.logging import get_logger
-from utils.utils import download_repo
+from utils.utils import RepoNotFoundError, download_repo
 
 logger = get_logger(__name__)
 
@@ -97,8 +97,19 @@ class DocumentsFetcher:
         """Fetch the documents from all the sources and write a manifest."""
         fetched_at = datetime.now(tz=UTC).isoformat()
         manifest: dict[str, dict[str, str | list[str] | None]] = {}
+        skipped: list[str] = []
         for source in self.sources:
-            result = self.fetch_documents(source)
+            try:
+                result = self.fetch_documents(source)
+            except RepoNotFoundError:
+                # The repository no longer exists (e.g. deleted, renamed or made private):
+                # skip it so one stale entry does not block indexing of all other sources.
+                logger.warning(
+                    "Repository not found (HTTP 404), skipping source",
+                    extra={"source": source.name, "url": source.url},
+                )
+                skipped.append(source.name)
+                continue
             manifest[result["name"]] = {
                 "repo_url": result["url"].removesuffix(".git"),
                 "commit": result["commit"],
@@ -106,7 +117,14 @@ class DocumentsFetcher:
                 "audience": source.audience,
                 "doc_type": source.doc_type,
             }
-        logger.info("Documents fetched successfully from all sources!")
+        if self.sources and not manifest:
+            # Every source was skipped. Fail here: otherwise the index task would delete the
+            # existing index and replace it with nothing.
+            raise RuntimeError(f"No documents were fetched: all {len(self.sources)} sources were not found: {skipped}")
+        if skipped:
+            logger.warning("Documents fetched, but some sources were skipped (not found)", extra={"skipped": skipped})
+        else:
+            logger.info("Documents fetched successfully from all sources!")
 
         manifest_path = os.path.join(self.output_dir, _MANIFEST_FILENAME)
         with open(manifest_path, "w", encoding="utf-8") as fh:
