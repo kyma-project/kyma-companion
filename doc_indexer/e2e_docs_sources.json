@@ -1,8 +1,8 @@
 [
   {
-    "name": "warden",
+    "name": "test-404",
     "source_type": "Github",
-    "url": "https://github.com/kyma-project/warden.git",
+    "url": "https://github.com/kyma-project/test-404.git",
     "include_files": [
       "README.md",
       "docs/*"
