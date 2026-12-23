@@ -67,6 +67,9 @@ DATABASE_URL = str(config("DATABASE_URL", default=""))
 DATABASE_PORT = int(config("DATABASE_PORT", default=443))
 DATABASE_USER = str(config("DATABASE_USER", ""))
 DATABASE_PASSWORD = str(config("DATABASE_PASSWORD", default=""))
+# Current schema for indexer connections, independent of DATABASE_USER; must match the Companion setting.
+# Empty means the connection's default schema. Surrounding whitespace is ignored; case is preserved.
+DATABASE_SCHEMA = str(config("DATABASE_SCHEMA", default="AIFORCE2")).strip()
 
 INDEX_TO_FILE = bool(config("INDEX_TO_FILE", default=False))
 

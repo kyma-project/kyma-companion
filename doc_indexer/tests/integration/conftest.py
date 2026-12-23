@@ -7,6 +7,7 @@ from utils.hana import create_hana_connection
 from utils.settings import (
     DATABASE_PASSWORD,
     DATABASE_PORT,
+    DATABASE_SCHEMA,
     DATABASE_URL,
     DATABASE_USER,
     EMBEDDING_MODEL_NAME,
@@ -26,7 +27,7 @@ def require_credentials():
 
 @pytest.fixture(scope="module")
 def hana_conn(require_credentials):
-    conn = create_hana_connection(DATABASE_URL, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD)
+    conn = create_hana_connection(DATABASE_URL, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD, DATABASE_SCHEMA)
     if not conn:
         pytest.fail("Failed to create Hana DB connection.")
     yield conn
