@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 from langchain_core.embeddings import Embeddings
+from utils.hana import quote_identifier
 
 from utils.models import create_embedding_factory, openai_embedding_creator
 from utils.settings import (
-    DATABASE_USER,
     EMBEDDING_MODEL_NAME,
     get_embedding_model_config,
 )
@@ -70,7 +70,7 @@ def test_run_indexer_e2e(hana_conn, e2e_table_name):
         1. get_embedding_model_config() -> ModelConfig
         2. create_embedding_factory(openai_embedding_creator) -> factory
         3. factory(embedding_model.name) -> real embeddings model
-        4. create_hana_connection() -> real DB connection
+        4. create_hana_connection() -> real DB connection using DATABASE_SCHEMA
         5. AdaptiveSplitMarkdownIndexer(docs_path, ...).index() -> chunks stored in Hana
 
     Verifies that chunks from the test documents are stored in the table,
@@ -90,7 +90,7 @@ def test_run_indexer_e2e(hana_conn, e2e_table_name):
 
         # Verify chunks were written to the table.
         cursor = hana_conn.cursor()
-        cursor.execute(f'SELECT COUNT(*) FROM "{DATABASE_USER}"."{e2e_table_name}"')
+        cursor.execute(f"SELECT COUNT(*) FROM {quote_identifier(e2e_table_name)}")
         count = cursor.fetchone()[0]
         cursor.close()
 
@@ -99,7 +99,7 @@ def test_run_indexer_e2e(hana_conn, e2e_table_name):
         # Drop the test table regardless of test outcome.
         try:
             cursor = hana_conn.cursor()
-            cursor.execute(f'DROP TABLE "{DATABASE_USER}"."{e2e_table_name}"')
+            cursor.execute(f"DROP TABLE {quote_identifier(e2e_table_name)}")
             cursor.close()
             logging.info(f"Dropped e2e test table '{e2e_table_name}'.")
         except Exception:
