@@ -7,6 +7,7 @@ from utils.logging import get_logger
 from utils.settings import (
     DATABASE_PASSWORD,
     DATABASE_PORT,
+    DATABASE_SCHEMA,
     DATABASE_URL,
     DATABASE_USER,
     HANA_HEALTH_CHECK_CACHE_TTL_SECONDS,
@@ -112,12 +113,22 @@ class Hana(metaclass=SingletonMeta):
 
 def _get_hana_connection() -> dbapi.Connection:
     """Do not use this function directly to create connections. Use the Hana() or get_hana() instead."""
-    return dbapi.Connection(
+    connection = dbapi.Connection(
         address=str(DATABASE_URL),
         port=DATABASE_PORT,
         user=str(DATABASE_USER),
         password=str(DATABASE_PASSWORD),
     )
+    if DATABASE_SCHEMA:
+        try:
+            # Schema names are identifiers, not bind parameters. Escape embedded quotes.
+            schema = DATABASE_SCHEMA.replace('"', '""')
+            with connection.cursor() as cursor:
+                cursor.execute(f'SET SCHEMA "{schema}"')
+        except Exception:
+            connection.close()
+            raise
+    return connection
 
 
 def get_hana() -> Hana:
