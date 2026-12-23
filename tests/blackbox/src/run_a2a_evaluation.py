@@ -5,7 +5,7 @@ Mirrors run_evaluation.py but drives the A2A endpoint
 
 Usage:
     cd tests/blackbox
-    poetry run python src/run_a2a_evaluation.py
+    uv run python src/run_a2a_evaluation.py
 
 The same config.json / environment variables used by run_evaluation.py
 are used here (CONFIG_PATH, TEST_CLUSTER_URL, etc.).  Scenario YAML files
