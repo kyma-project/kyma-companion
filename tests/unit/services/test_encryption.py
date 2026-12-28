@@ -1,10 +1,12 @@
 """Unit tests for services/encryption.py."""
 
+import asyncio
 import base64
 import os
 import re
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
+import fakeredis
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
@@ -17,7 +19,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 from services.encryption import Encryption
-from services.encryption_cache import IEncryptionCache
+from services.encryption_cache import EncryptionCache, IEncryptionCache
 
 _ECDH_CURVE = ec.SECP521R1()
 _HKDF_INFO = b"ecdh-key-exchange"
@@ -61,6 +63,37 @@ def _make_encrypted_payload(
         encrypted_data,
         _ec_public_key_b64(client_key),
     )
+
+
+def _encrypt_with_client_key(
+    client_key: EllipticCurvePrivateKey,
+    server_private_key: EllipticCurvePrivateKey,
+    plaintext: bytes,
+) -> tuple[str, str, str]:
+    """Encrypt *plaintext* with fresh nonces for an existing client ECDH key.
+
+    Returns (encrypted_key_b64, iv_b64, encrypted_data_b64).
+    """
+    shared_secret = client_key.exchange(ec.ECDH(), server_private_key.public_key())
+    shared_key = HKDF(algorithm=SHA384(), length=32, salt=None, info=_HKDF_INFO).derive(shared_secret)
+    aes_key = os.urandom(32)
+    key_nonce = os.urandom(_AES_GCM_NONCE_SIZE)
+    iv = os.urandom(_AES_GCM_NONCE_SIZE)
+    return (
+        base64.b64encode(key_nonce + AESGCM(shared_key).encrypt(key_nonce, aes_key, None)).decode(),
+        base64.b64encode(iv).decode(),
+        base64.b64encode(AESGCM(aes_key).encrypt(iv, plaintext, None)).decode(),
+    )
+
+
+class _FakeRedisService:
+    """Minimal IRedisService backed by FakeAsyncRedis."""
+
+    def __init__(self, connection: fakeredis.FakeAsyncRedis) -> None:
+        self._connection = connection
+
+    def get_connection(self) -> fakeredis.FakeAsyncRedis:
+        return self._connection
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +220,7 @@ class TestEncryption:
                 id="client_key_not_found",
             ),
             pytest.param(
-                "raises ValueError when the nonce was already used outside the replay window",
+                "raises ValueError when the nonce was already used",
                 _CLIENT_PUBLIC_KEY_B64,
                 False,
                 _VALID_ENCRYPTED_KEY,
@@ -195,7 +228,7 @@ class TestEncryption:
                 _VALID_ENCRYPTED_DATA,
                 None,
                 ValueError,
-                "Replay attack detected: nonce already used outside the allowed window",
+                "Replay detected: nonce already used",
                 id="replay_attack",
             ),
             pytest.param(
@@ -209,6 +242,42 @@ class TestEncryption:
                 ValueError,
                 "IV must be 12 bytes, got 5",
                 id="invalid_iv_length",
+            ),
+            pytest.param(
+                "raises ValueError when the IV has a trailing newline (non-canonical encoding)",
+                _CLIENT_PUBLIC_KEY_B64,
+                True,
+                _VALID_ENCRYPTED_KEY,
+                _VALID_IV + "\n",
+                _VALID_ENCRYPTED_DATA,
+                None,
+                ValueError,
+                "Malformed base64 in iv",
+                id="iv_trailing_newline",
+            ),
+            pytest.param(
+                "raises ValueError when the IV contains a non-alphabet character",
+                _CLIENT_PUBLIC_KEY_B64,
+                True,
+                _VALID_ENCRYPTED_KEY,
+                _VALID_IV[:4] + "!" + _VALID_IV[4:],
+                _VALID_ENCRYPTED_DATA,
+                None,
+                ValueError,
+                "Malformed base64 in iv",
+                id="iv_non_alphabet_char",
+            ),
+            pytest.param(
+                "raises ValueError when the IV has extra padding",
+                _CLIENT_PUBLIC_KEY_B64,
+                True,
+                _VALID_ENCRYPTED_KEY,
+                _VALID_IV + "=",
+                _VALID_ENCRYPTED_DATA,
+                None,
+                ValueError,
+                "Malformed base64 in iv",
+                id="iv_extra_padding",
             ),
             pytest.param(
                 "raises an exception when encrypted_key cannot be decrypted",
@@ -239,7 +308,7 @@ class TestEncryption:
         # Given:
         mock_cache = AsyncMock(spec=IEncryptionCache)
         mock_cache.get_client_public_key.return_value = client_public_key
-        mock_cache.is_nonce_allowed.return_value = nonce_allowed
+        mock_cache.consume_nonce.return_value = nonce_allowed
 
         enc = Encryption(_SERVER_KEY, mock_cache)
 
@@ -253,6 +322,95 @@ class TestEncryption:
             match = re.escape(expected_error_msg) if expected_error_msg else None
             with pytest.raises(expected_error, match=match):
                 await enc.decrypt(encrypted_key, iv, "session-123", encrypted_data)
+
+    @pytest.mark.asyncio
+    async def test_decrypt_consumes_decoded_nonce_after_success(self):
+        """The nonce is recorded by its decoded bytes, only after successful decryption."""
+        # Given:
+        mock_cache = AsyncMock(spec=IEncryptionCache)
+        mock_cache.get_client_public_key.return_value = _CLIENT_PUBLIC_KEY_B64
+        mock_cache.consume_nonce.return_value = True
+        enc = Encryption(_SERVER_KEY, mock_cache)
+
+        # When:
+        await enc.decrypt(_VALID_ENCRYPTED_KEY, _VALID_IV, "session-123", _VALID_ENCRYPTED_DATA)
+
+        # Then:
+        mock_cache.consume_nonce.assert_awaited_once_with("session-123", base64.b64decode(_VALID_IV))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "test_case, encrypted_key, encrypted_data",
+        [
+            pytest.param(
+                "corrupted encrypted_key does not consume the nonce",
+                _CORRUPTED_ENCRYPTED_KEY,
+                _VALID_ENCRYPTED_DATA,
+                id="corrupted_key",
+            ),
+            pytest.param(
+                "tampered payload ciphertext does not consume the nonce",
+                _VALID_ENCRYPTED_KEY,
+                base64.b64encode(os.urandom(48)).decode(),
+                id="tampered_payload",
+            ),
+        ],
+    )
+    async def test_decrypt_does_not_consume_nonce_on_failure(
+        self, test_case: str, encrypted_key: str, encrypted_data: str
+    ):
+        # Given:
+        mock_cache = AsyncMock(spec=IEncryptionCache)
+        mock_cache.get_client_public_key.return_value = _CLIENT_PUBLIC_KEY_B64
+        enc = Encryption(_SERVER_KEY, mock_cache)
+
+        # When:
+        with pytest.raises(Exception):  # noqa: B017 - AES-GCM raises InvalidTag
+            await enc.decrypt(encrypted_key, _VALID_IV, "session-123", encrypted_data)
+
+        # Then:
+        mock_cache.consume_nonce.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_decrypt_replay_protection_with_real_cache(self):
+        """End-to-end with Redis-backed cache in strict mode.
+
+        Covers duplicate requests, simultaneous duplicates, a re-encoded IV and
+        fresh-nonce requests within the same ECDH session.
+        """
+        # Given: one ECDH session with two independently encrypted envelopes.
+        async with fakeredis.FakeAsyncRedis() as redis_client:
+            cache = EncryptionCache(redis=_FakeRedisService(redis_client))
+            enc = Encryption(_SERVER_KEY, cache)
+            session_id = "session-e2e"
+            client_key = ec.generate_private_key(_ECDH_CURVE)
+            await cache.save_client_public_key(session_id, _ec_public_key_b64(client_key))
+            first = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
+            second = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
+
+            with patch("services.encryption_cache.NONCE_REPLAY_WINDOW_SECONDS", 0):
+                # When / Then: first presentation succeeds.
+                assert await enc.decrypt(first[0], first[1], session_id, first[2]) == _PLAINTEXT
+
+                # Duplicate presentation is rejected.
+                with pytest.raises(ValueError, match="Replay detected"):
+                    await enc.decrypt(first[0], first[1], session_id, first[2])
+
+                # Re-encoding the IV text does not bypass the check.
+                with pytest.raises(ValueError, match="Malformed base64"):
+                    await enc.decrypt(first[0], first[1] + "\n", session_id, first[2])
+
+                # Simultaneous duplicates of a fresh envelope: exactly one succeeds.
+                results = await asyncio.gather(
+                    *(enc.decrypt(second[0], second[1], session_id, second[2]) for _ in range(5)),
+                    return_exceptions=True,
+                )
+                assert sum(r == _PLAINTEXT for r in results) == 1
+                assert all(isinstance(r, ValueError) for r in results if r != _PLAINTEXT)
+
+                # A fresh envelope in the same session is accepted (follow-up turn / retry).
+                third = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
+                assert await enc.decrypt(third[0], third[1], session_id, third[2]) == _PLAINTEXT
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

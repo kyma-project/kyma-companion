@@ -134,6 +134,8 @@ HANA_HEALTH_CHECK_CACHE_TTL_SECONDS = config(
 # Encryption (Base64 encoded)
 default_private_key_path = config_path.parent / "encryption_key.pem"
 ENCRYPTION_PRIVATE_KEY_PATH = config("ENCRYPTION_PRIVATE_KEY_PATH", default=default_private_key_path, cast=str)
+# Temporary compatibility allowance for re-presenting the same encrypted credential envelope.
+# Set to 0 to enforce strict single-use nonces once all clients send a fresh envelope per request.
 NONCE_REPLAY_WINDOW_SECONDS = config("NONCE_REPLAY_WINDOW_SECONDS", default=300, cast=int)  # 5 minutes
 
 # Token limits

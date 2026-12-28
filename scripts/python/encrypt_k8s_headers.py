@@ -19,6 +19,10 @@ Output (stdout, one per line):
     X_CLIENT_IV=<base64>
     X_TARGET_CLUSTER_ENCRYPTED=<base64>
     X_SESSION_ID=<value>
+
+Each printed envelope is meant for a single request. Companion tracks the
+x-client-iv nonce and rejects repeated use (beyond NONCE_REPLAY_WINDOW_SECONDS,
+or always when that is 0), so re-run the script for every request.
 """
 
 import base64
