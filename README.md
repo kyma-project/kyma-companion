@@ -134,8 +134,7 @@ For example, to read an existing documentation table in another user's schema, s
 
 The login user must have access to the target table. A table owner or authorized administrator can grant
 read access with `GRANT SELECT ON "<existing-schema>"."kyma_docs" TO "<new-login-user>";`.
-This setting does not grant permissions, move data, or reindex documents. An invalid or inaccessible schema
-causes connection initialization to fail rather than silently using the login user's schema. Restart Companion
+This setting does not grant permissions, move data, or reindex documents. If the schema is invalid or inaccessible, the connection fails to initialize. It does not fall back to the login user's schema. Restart Companion
 after changing the configuration. Values in the JSON configuration take precedence over environment variables.
 The standalone `doc_indexer` is unchanged and must still be configured separately.
 
