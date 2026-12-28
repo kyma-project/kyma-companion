@@ -16,6 +16,7 @@ from utils.models import (
 from utils.settings import (
     DATABASE_PASSWORD,
     DATABASE_PORT,
+    DATABASE_SCHEMA,
     DATABASE_URL,
     DATABASE_USER,
     DOCS_PATH,
@@ -31,6 +32,15 @@ TASK_INDEX = "index"
 TASK_DROP = "drop"
 TASK_TABLES = "tables"
 logger = get_logger(__name__)
+
+
+def _connect_from_config() -> dbapi.Connection:
+    """Create a HANA connection from config, using DATABASE_SCHEMA as the current schema."""
+    hana_conn = create_hana_connection(DATABASE_URL, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD, DATABASE_SCHEMA)
+    if not hana_conn:
+        logger.error("Failed to connect to the database. Exiting.")
+        raise RuntimeError("Failed to connect to the database.")
+    return hana_conn
 
 
 def run_fetcher() -> None:
@@ -75,10 +85,7 @@ def run_indexer(
         embeddings_model = create_embedding(embedding_model.name)
 
     if hana_conn is None:
-        hana_conn = create_hana_connection(DATABASE_URL, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD)
-        if not hana_conn:
-            logger.error("Failed to connect to the database. Exiting.")
-            raise RuntimeError("Failed to connect to the database.")
+        hana_conn = _connect_from_config()
 
     indexer = AdaptiveSplitMarkdownIndexer(docs_path, embeddings_model, hana_conn, table_name)
     indexer.index()
@@ -97,29 +104,23 @@ def run_drop(
     """
     logger.info("Starting drop task", extra={"table": table_name})
     if hana_conn is None:
-        hana_conn = create_hana_connection(DATABASE_URL, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD)
-        if not hana_conn:
-            logger.error("Failed to connect to the database. Exiting.")
-            raise RuntimeError("Failed to connect to the database.")
+        hana_conn = _connect_from_config()
 
-    drop_table(hana_conn, DATABASE_USER, table_name)
+    drop_table(hana_conn, table_name)
 
 
 def run_list_tables(
     hana_conn: dbapi.Connection | None = None,
 ) -> None:
-    """Entry function to list all HANA tables owned by the configured user.
+    """Entry function to list all HANA tables in the connection's current schema.
 
     Args:
         hana_conn: Hana DB connection to use. If None, created from config.
     """
     if hana_conn is None:
-        hana_conn = create_hana_connection(DATABASE_URL, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD)
-        if not hana_conn:
-            logger.error("Failed to connect to the database. Exiting.")
-            raise RuntimeError("Failed to connect to the database.")
+        hana_conn = _connect_from_config()
 
-    rows = list_tables(hana_conn, DATABASE_USER)
+    rows = list_tables(hana_conn)
     if not rows:
         logger.info("No tables found.")
         return

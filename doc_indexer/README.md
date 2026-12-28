@@ -32,6 +32,18 @@ poetry run python src/main.py fetch
 poetry run python src/main.py index
 ```
 
+## HANA Schema
+
+`DATABASE_USER` selects the HANA login user. `DATABASE_SCHEMA` selects the current schema on every indexer
+connection, independently of that user, and defaults to `AIFORCE2` when omitted. The `index`, `drop`, and `tables`
+tasks all operate on this schema. Set it to an empty string to retain the connection's default schema. Surrounding
+whitespace is ignored; schema names otherwise preserve their exact case.
+
+Use the same `DATABASE_SCHEMA` and `DOCS_TABLE_NAME` as Companion so that Companion reads the table the indexer
+writes. The login user needs the required privileges on the target schema, for example `CREATE ANY` to create the
+table and `INSERT`, `DELETE`, `SELECT`, and `DROP` on the table. An invalid or inaccessible schema makes the task fail
+rather than silently using the login user's schema.
+
 ## Indexing a Separate Table (Ops / SRE Docs)
 
 Configuration values drive the pipeline, so that you can index a second corpus into its own HANA table without changing the code. Point the fetch and index tasks at a different source file and table name. Values defined in `config.json` take priority over exported environment variables (the loader assigns them directly to `os.environ`). To select the `ops_docs` table, set these keys in `config.json` (or in a separate file referenced via `CONFIG_PATH`) rather than relying on inline environment variable overrides – any key present in `config.json` overwrites a shell-exported value of the same name.
