@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-from services.encryption import Encryption
+from services.encryption import Encryption, _b64decode_strict
 from services.encryption_cache import EncryptionCache, IEncryptionCache
 
 _ECDH_CURVE = ec.SECP521R1()
@@ -610,3 +610,25 @@ class TestEncryption:
             match = re.escape(expected_error_msg) if expected_error_msg else None
             with pytest.raises(expected_error, match=match):
                 enc._decrypt_data(encrypted_data_b64, aes_key, iv_b64)
+
+
+@pytest.mark.parametrize(
+    "test_case, value, expected_result",
+    [
+        pytest.param("canonical padded value is decoded", "QQ==", b"A", id="canonical_padded"),
+        pytest.param("canonical unpadded value is decoded", "QUJD", b"ABC", id="canonical_unpadded"),
+        pytest.param("non-zero padding bits are rejected", "QR==", None, id="nonzero_padding_bits"),
+        pytest.param("excess padding is rejected", "QUJD=", None, id="excess_padding"),
+        pytest.param("missing padding is rejected", "QQ", None, id="missing_padding"),
+        pytest.param("whitespace is rejected", "QUJD\n", None, id="whitespace"),
+        pytest.param("non-alphabet character is rejected", "QU!JD", None, id="non_alphabet"),
+        pytest.param("url-safe alphabet is rejected", "-_-_", None, id="urlsafe_alphabet"),
+    ],
+)
+def test_b64decode_strict(test_case: str, value: str, expected_result: bytes | None):
+    """Only the canonical standard-base64 encoding of a value is accepted."""
+    if expected_result is not None:
+        assert _b64decode_strict(value, "field") == expected_result, test_case
+    else:
+        with pytest.raises(ValueError, match="Malformed base64 in field"):
+            _b64decode_strict(value, "field")

@@ -28,17 +28,23 @@ _AES_GCM_NONCE_SIZE = 12
 
 
 def _b64decode_strict(value: str, field_name: str) -> bytes:
-    """Decode standard base64, rejecting non-alphabet characters and bad padding.
+    """Decode standard base64, accepting only the canonical encoding.
 
-    Lenient decoding would let different textual encodings map to the same bytes,
-    which must not happen for values used as replay-protection identities.
+    Rejects non-alphabet characters, incorrect or excess padding, and non-zero
+    padding bits. Lenient decoding would let different textual encodings map to
+    the same bytes, which must not happen for values used as replay-protection
+    identities.
 
     :raises ValueError: If *value* is not valid canonical base64.
     """
     try:
-        return base64.b64decode(value, validate=True)
+        decoded = base64.b64decode(value, validate=True)
     except (binascii.Error, ValueError) as e:
         raise ValueError(f"Malformed base64 in {field_name}") from e
+    # validate=True still accepts non-zero padding bits (e.g. "QR==" decodes like "QQ==").
+    if base64.b64encode(decoded).decode("ascii") != value:
+        raise ValueError(f"Malformed base64 in {field_name}")
+    return decoded
 
 
 def _decode_iv(iv_b64: str) -> bytes:
