@@ -2,6 +2,7 @@ import pytest
 
 from services.data_sanitizer import REDACTED_VALUE, DataSanitizer, redact_pii
 from utils.config import DataSanitizationConfig
+from utils.singleton_meta import SingletonMeta
 
 
 class TestRedactPii:
@@ -118,10 +119,16 @@ class TestRedactPii:
 class TestDataSanitizer:
     @pytest.fixture(autouse=True)
     def setup(self):
-        """Reset the DataSanitizer singleton between tests."""
-        DataSanitizer._instances = {}
+        """Reset the DataSanitizer singleton before and after each test.
+
+        Uses SingletonMeta.reset_instance so the shared registry is cleaned up; assigning
+        ``DataSanitizer._instances`` would create a shadowing dict that leaks a custom
+        instance into other tests running in the same worker.
+        """
+        SingletonMeta.reset_instance(DataSanitizer)
         self.data_sanitizer = DataSanitizer()
         yield
+        SingletonMeta.reset_instance(DataSanitizer)
 
     test_data = [
         {
@@ -248,7 +255,7 @@ class TestDataSanitizer:
     )
     def test_custom_config(self, custom_config, resource, expected_results):
         """Test DataSanitizer with custom configuration."""
-        DataSanitizer._instances = {}  # reset singleton instance
+        SingletonMeta.reset_instance(DataSanitizer)  # replace the default instance from the fixture
         sanitizer = DataSanitizer(config=custom_config)
         sanitized = sanitizer.sanitize(resource)
         assert sanitized == expected_results
