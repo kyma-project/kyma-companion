@@ -115,7 +115,7 @@ To use a configuration file from a different location, set the `CONFIG_PATH` env
 
 `ALLOWED_K8S_DOMAINS` is a required JSON list of cluster domains that the companion may connect to, for example, `["kyma.ondemand.com"]`. The `x-cluster-url` host must equal an entry or be a subdomain of one, and the URL must use `https`. The application refuses to start if the list is empty or missing. See `config/config-example.json`.
 
-#### HANA schema
+#### HANA Schema
 
 `DATABASE_USER` selects the HANA login user. `DATABASE_SCHEMA` selects the current schema on each
 Companion HANA connection, independently of that user, and defaults to `AIFORCE2` when omitted.
