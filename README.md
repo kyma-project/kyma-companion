@@ -122,7 +122,7 @@ Companion HANA connection, independently of that user, and defaults to `AIFORCE2
 Set it explicitly to an empty string to retain the connection's default schema. Surrounding whitespace is
 ignored; schema names otherwise preserve their exact case.
 
-For example, to read an existing documentation table in another user's schema, set:
+For example, to read an existing documentation table in another user's schema, set the following values:
 
 ```json
 {
