@@ -12,9 +12,10 @@ from unittest.mock import patch
 import pytest
 from indexing.adaptive_indexer import AdaptiveSplitMarkdownIndexer
 from langchain_core.documents import Document
+from utils.hana import quote_identifier
 
 from utils.models import create_embedding_factory, openai_embedding_creator
-from utils.settings import DATABASE_USER, EMBEDDING_MODEL_NAME
+from utils.settings import EMBEDDING_MODEL_NAME
 from utils.utils import sanitize_table_name
 
 # Small thresholds so the sample documents below exercise every branch of the
@@ -86,7 +87,7 @@ def indexer(embeddings_model, hana_conn, table_name):
     yield indexer
     try:
         cursor = hana_conn.cursor()
-        cursor.execute(f'DROP TABLE "{DATABASE_USER}"."{table_name}"')
+        cursor.execute(f"DROP TABLE {quote_identifier(table_name)}")
         cursor.close()
         logging.info(f"Dropped test table '{table_name}'.")
     except Exception:
@@ -99,7 +100,7 @@ def test_index_stores_adaptively_split_chunks(indexer, hana_conn, table_name):
         indexer.index()
 
     cursor = hana_conn.cursor()
-    cursor.execute(f'SELECT VEC_TEXT FROM "{DATABASE_USER}"."{table_name}"')
+    cursor.execute(f"SELECT VEC_TEXT FROM {quote_identifier(table_name)}")
     stored_chunks = {row[0] for row in cursor.fetchall()}
     cursor.close()
 
@@ -114,7 +115,7 @@ def test_index_replaces_previous_content(indexer, hana_conn, table_name):
         indexer.index()
 
     cursor = hana_conn.cursor()
-    cursor.execute(f'SELECT COUNT(*) FROM "{DATABASE_USER}"."{table_name}"')
+    cursor.execute(f"SELECT COUNT(*) FROM {quote_identifier(table_name)}")
     count = cursor.fetchone()[0]
     cursor.close()
 
