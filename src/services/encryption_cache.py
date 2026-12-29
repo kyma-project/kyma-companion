@@ -7,7 +7,7 @@ from redis.asyncio import Redis as AsyncRedis
 
 from services.redis import Redis, get_redis
 from utils.logging import get_logger
-from utils.settings import NONCE_REPLAY_WINDOW_SECONDS, REDIS_TTL
+from utils.settings import REDIS_TTL
 
 logger = get_logger(__name__)
 
@@ -33,7 +33,7 @@ class IEncryptionCache(Protocol):
         """Retrieve a client public key, or None if not found."""
 
     async def consume_nonce(self, session_id: str, nonce: bytes) -> bool:
-        """Atomically record a nonce as used; return True if the request may proceed."""
+        """Atomically record a nonce as used; return True only on its first use."""
 
 
 class EncryptionCache:
@@ -63,43 +63,23 @@ class EncryptionCache:
     async def consume_nonce(self, session_id: str, nonce: bytes) -> bool:
         """Atomically record a nonce as used for the given session.
 
-        The nonce is identified by its decoded bytes, so differently encoded
-        representations of the same value map to the same record. The first use
-        is registered with ``SET NX`` so that concurrent duplicate submissions
-        cannot both be treated as a first use. The record is kept for
-        ``REDIS_TTL``, which is never shorter than the lifetime of the ECDH
-        session the nonce belongs to.
-
-        A repeated nonce is rejected, unless ``NONCE_REPLAY_WINDOW_SECONDS`` is
-        greater than zero and the repeat happens within that window after the
-        first use. The window is a temporary compatibility allowance; set it to
-        ``0`` to enforce strict single use.
+        Every encrypted credential envelope is single-use. The nonce is identified
+        by its decoded bytes, so differently encoded representations of the same
+        value map to the same record. The first use is registered with ``SET NX``,
+        so concurrent duplicate submissions cannot both be treated as a first use.
+        The record (holding the first-use timestamp) is kept for ``REDIS_TTL``,
+        which is never shorter than the lifetime of the ECDH session the nonce
+        belongs to.
 
         :param session_id: ECDH session identifier the nonce belongs to.
         :param nonce: Decoded nonce bytes.
-        :returns: True if this is the first use of the nonce (or a repeat within
-            the configured window), False otherwise.
+        :returns: True on the first use of the nonce, False if it was already used.
         """
         key = f"{_NONCE_KEY_PREFIX}{quote(session_id, safe='')}:{nonce.hex()}"
-        connection = self._redis.get_connection()
-        now = time.time()
-        if await connection.set(key, str(now), nx=True, ex=REDIS_TTL):
+        if await self._redis.get_connection().set(key, str(time.time()), nx=True, ex=REDIS_TTL):
             return True
-
-        if NONCE_REPLAY_WINDOW_SECONDS <= 0:
-            logger.warning("Rejected repeated encryption nonce (single-use enforced)")
-            return False
-
-        raw = cast(str | bytes | None, await connection.get(key))
-        if raw is None:
-            # The record vanished between SET NX and GET; fail closed.
-            return False
-        allowed = bool((now - float(raw)) <= NONCE_REPLAY_WINDOW_SECONDS)
-        logger.warning(
-            f"Repeated encryption nonce {'accepted within' if allowed else 'rejected outside'} "
-            f"the {NONCE_REPLAY_WINDOW_SECONDS}s compatibility window"
-        )
-        return allowed
+        logger.warning("Rejected repeated encryption nonce")
+        return False
 
 
 def get_encryption_cache(

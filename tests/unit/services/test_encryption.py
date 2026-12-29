@@ -4,7 +4,7 @@ import asyncio
 import base64
 import os
 import re
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import fakeredis
 import pytest
@@ -373,7 +373,7 @@ class TestEncryption:
 
     @pytest.mark.asyncio
     async def test_decrypt_replay_protection_with_real_cache(self):
-        """End-to-end with Redis-backed cache in strict mode.
+        """End-to-end with the Redis-backed cache.
 
         Covers duplicate requests, simultaneous duplicates, a re-encoded IV and
         fresh-nonce requests within the same ECDH session.
@@ -388,29 +388,28 @@ class TestEncryption:
             first = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
             second = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
 
-            with patch("services.encryption_cache.NONCE_REPLAY_WINDOW_SECONDS", 0):
-                # When / Then: first presentation succeeds.
-                assert await enc.decrypt(first[0], first[1], session_id, first[2]) == _PLAINTEXT
+            # When / Then: first presentation succeeds.
+            assert await enc.decrypt(first[0], first[1], session_id, first[2]) == _PLAINTEXT
 
-                # Duplicate presentation is rejected.
-                with pytest.raises(ValueError, match="Replay detected"):
-                    await enc.decrypt(first[0], first[1], session_id, first[2])
+            # Duplicate presentation is rejected.
+            with pytest.raises(ValueError, match="Replay detected"):
+                await enc.decrypt(first[0], first[1], session_id, first[2])
 
-                # Re-encoding the IV text does not bypass the check.
-                with pytest.raises(ValueError, match="Malformed base64"):
-                    await enc.decrypt(first[0], first[1] + "\n", session_id, first[2])
+            # Re-encoding the IV text does not bypass the check.
+            with pytest.raises(ValueError, match="Malformed base64"):
+                await enc.decrypt(first[0], first[1] + "\n", session_id, first[2])
 
-                # Simultaneous duplicates of a fresh envelope: exactly one succeeds.
-                results = await asyncio.gather(
-                    *(enc.decrypt(second[0], second[1], session_id, second[2]) for _ in range(5)),
-                    return_exceptions=True,
-                )
-                assert sum(r == _PLAINTEXT for r in results) == 1
-                assert all(isinstance(r, ValueError) for r in results if r != _PLAINTEXT)
+            # Simultaneous duplicates of a fresh envelope: exactly one succeeds.
+            results = await asyncio.gather(
+                *(enc.decrypt(second[0], second[1], session_id, second[2]) for _ in range(5)),
+                return_exceptions=True,
+            )
+            assert sum(r == _PLAINTEXT for r in results) == 1
+            assert all(isinstance(r, ValueError) for r in results if r != _PLAINTEXT)
 
-                # A fresh envelope in the same session is accepted (follow-up turn / retry).
-                third = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
-                assert await enc.decrypt(third[0], third[1], session_id, third[2]) == _PLAINTEXT
+            # A fresh envelope in the same session is accepted (follow-up turn / retry).
+            third = _encrypt_with_client_key(client_key, _SERVER_KEY, _PLAINTEXT)
+            assert await enc.decrypt(third[0], third[1], session_id, third[2]) == _PLAINTEXT
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
