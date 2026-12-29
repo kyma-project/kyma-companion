@@ -135,7 +135,6 @@ HANA_HEALTH_CHECK_CACHE_TTL_SECONDS = config(
 # Encryption (Base64 encoded)
 default_private_key_path = config_path.parent / "encryption_key.pem"
 ENCRYPTION_PRIVATE_KEY_PATH = config("ENCRYPTION_PRIVATE_KEY_PATH", default=default_private_key_path, cast=str)
-NONCE_REPLAY_WINDOW_SECONDS = config("NONCE_REPLAY_WINDOW_SECONDS", default=300, cast=int)  # 5 minutes
 
 # Token limits
 TOKEN_USAGE_RESET_INTERVAL = config("TOKEN_USAGE_RESET_INTERVAL", 86400, cast=int)  # 24 hours

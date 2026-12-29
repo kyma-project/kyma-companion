@@ -1,5 +1,6 @@
 """Unit tests for services/encryption_cache.py."""
 
+import asyncio
 from unittest.mock import patch
 from urllib.parse import quote
 
@@ -14,15 +15,15 @@ from services.encryption_cache import (
     IEncryptionCache,
     get_encryption_cache,
 )
-from utils.settings import NONCE_REPLAY_WINDOW_SECONDS, REDIS_TTL
+from utils.settings import REDIS_TTL
 
 _SESSION_ID = "test-session-id"
-_NONCE = "test-nonce"
+_NONCE = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b"
 
 
-def _nonce_key(session_id: str, nonce: str) -> str:
+def _nonce_key(session_id: str, nonce: bytes) -> str:
     """Build the expected Redis key for a nonce, mirroring the production logic."""
-    return f"{_NONCE_KEY_PREFIX}{quote(session_id, safe='')}:{quote(nonce, safe='')}"
+    return f"{_NONCE_KEY_PREFIX}{quote(session_id, safe='')}:{nonce.hex()}"
 
 
 _PUBLIC_KEY = "test-public-key"
@@ -132,78 +133,81 @@ class TestEncryptionCache:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "test_case, session_id, nonce, stored_first_seen_offset, expected_result",
+        "test_case, session_id, already_used, expected_result",
         [
             pytest.param(
                 "returns True and stores the nonce timestamp on first use",
                 _SESSION_ID,
-                _NONCE,
-                None,
+                False,
                 True,
                 id="first_use",
             ),
             pytest.param(
-                "returns True when the nonce was first seen within the replay window",
+                "returns False when the nonce was already used",
                 _SESSION_ID,
-                _NONCE,
-                -(NONCE_REPLAY_WINDOW_SECONDS - 10),
                 True,
-                id="within_window",
-            ),
-            pytest.param(
-                "returns False when the nonce was first seen outside the replay window",
-                _SESSION_ID,
-                _NONCE,
-                -(NONCE_REPLAY_WINDOW_SECONDS + 10),
                 False,
-                id="outside_window",
-            ),
-            pytest.param(
-                "handles a base64 nonce containing special characters (/, +, =)",
-                "session-abc",
-                "a/b+c=d/e+f==",
-                None,
-                True,
-                id="base64_nonce_special_chars",
+                id="repeated_use",
             ),
             pytest.param(
                 "handles a session_id containing colons without key ambiguity",
                 "ns:pod:abc",
-                _NONCE,
-                None,
+                False,
                 True,
                 id="session_id_with_colons",
             ),
         ],
     )
-    async def test_is_nonce_allowed(
+    async def test_consume_nonce(
         self,
         fake_redis: fakeredis.FakeAsyncRedis,
         cache: EncryptionCache,
         test_case: str,
         session_id: str,
-        nonce: str,
-        stored_first_seen_offset: float | None,
+        already_used: bool,
         expected_result: bool,
     ):
         # Given:
-        nonce_key = _nonce_key(session_id, nonce)
-        if stored_first_seen_offset is not None:
-            first_seen = _FIXED_TIME + stored_first_seen_offset
-            await fake_redis.set(nonce_key, str(first_seen))
+        nonce_key = _nonce_key(session_id, _NONCE)
+        earlier = str(_FIXED_TIME - 10)
+        if already_used:
+            await fake_redis.set(nonce_key, earlier)
 
         # When:
         with patch("services.encryption_cache.time") as mock_time:
             mock_time.time.return_value = _FIXED_TIME
-            result = await cache.is_nonce_allowed(session_id, nonce)
+            result = await cache.consume_nonce(session_id, _NONCE)
 
         # Then:
         assert result == expected_result, test_case
+        if already_used:
+            # A rejected repeat never overwrites the original record.
+            assert await fake_redis.get(nonce_key) == earlier, test_case
+        else:
+            # First use: the nonce is persisted with its timestamp and the replay-record TTL.
+            assert await fake_redis.get(nonce_key) == str(_FIXED_TIME), test_case
+            ttl = await fake_redis.ttl(nonce_key)
+            assert 0 < ttl <= REDIS_TTL, test_case
 
-        # For first use: verify the nonce was persisted with the correct timestamp.
-        if stored_first_seen_offset is None:
-            stored = await fake_redis.get(nonce_key)
-            assert stored == str(_FIXED_TIME), test_case
+    @pytest.mark.asyncio
+    async def test_consume_nonce_rejects_second_use(self, cache: EncryptionCache):
+        """The same nonce is accepted once and rejected on every later use."""
+        assert await cache.consume_nonce(_SESSION_ID, _NONCE) is True
+        assert await cache.consume_nonce(_SESSION_ID, _NONCE) is False
+        assert await cache.consume_nonce(_SESSION_ID, _NONCE) is False
+
+    @pytest.mark.asyncio
+    async def test_consume_nonce_concurrent_duplicates_have_single_winner(self, cache: EncryptionCache):
+        """Simultaneous submissions of the same nonce must not both count as first use."""
+        results = await asyncio.gather(*(cache.consume_nonce(_SESSION_ID, _NONCE) for _ in range(10)))
+        assert results.count(True) == 1
+
+    @pytest.mark.asyncio
+    async def test_consume_nonce_is_scoped_per_session_and_nonce(self, cache: EncryptionCache):
+        """Fresh nonces in the same session, and the same nonce in another session, are independent."""
+        assert await cache.consume_nonce(_SESSION_ID, _NONCE) is True
+        assert await cache.consume_nonce(_SESSION_ID, b"\xff" * 12) is True
+        assert await cache.consume_nonce("other-session", _NONCE) is True
 
     def test_encryption_cache_implements_iencryption_cache(self, fake_redis: fakeredis.FakeAsyncRedis):
         """EncryptionCache must satisfy the IEncryptionCache Protocol."""
