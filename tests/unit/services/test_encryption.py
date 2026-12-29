@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-from services.encryption import Encryption, _b64decode_strict
+from services.encryption import Encryption, _b64decode_strict, _decode_iv
 from services.encryption_cache import EncryptionCache, IEncryptionCache
 
 _ECDH_CURVE = ec.SECP521R1()
@@ -372,6 +372,24 @@ class TestEncryption:
         mock_cache.consume_nonce.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_decrypt_accepts_line_wrapped_key_and_data(self):
+        """encrypted_key and encrypted_data keep lenient base64 decoding for client compatibility."""
+        # Given:
+        mock_cache = AsyncMock(spec=IEncryptionCache)
+        mock_cache.get_client_public_key.return_value = _CLIENT_PUBLIC_KEY_B64
+        mock_cache.consume_nonce.return_value = True
+        enc = Encryption(_SERVER_KEY, mock_cache)
+
+        def wrap(value: str) -> str:
+            return "\n".join(value[i : i + 16] for i in range(0, len(value), 16))
+
+        # When:
+        result = await enc.decrypt(wrap(_VALID_ENCRYPTED_KEY), _VALID_IV, "session-123", wrap(_VALID_ENCRYPTED_DATA))
+
+        # Then:
+        assert result == _PLAINTEXT
+
+    @pytest.mark.asyncio
     async def test_decrypt_replay_protection_with_real_cache(self):
         """End-to-end with the Redis-backed cache.
 
@@ -395,7 +413,7 @@ class TestEncryption:
             with pytest.raises(ValueError, match="Replay detected"):
                 await enc.decrypt(first[0], first[1], session_id, first[2])
 
-            # Re-encoding the IV text does not bypass the check.
+            # A non-canonical encoding of the same IV is rejected, so it cannot create a separate replay record.
             with pytest.raises(ValueError, match="Malformed base64"):
                 await enc.decrypt(first[0], first[1] + "\n", session_id, first[2])
 
@@ -631,3 +649,39 @@ def test_b64decode_strict(test_case: str, value: str, expected_result: bytes | N
     else:
         with pytest.raises(ValueError, match="Malformed base64 in field"):
             _b64decode_strict(value, "field")
+
+
+# 12 bytes whose canonical encoding contains both "+" and "/": "++++////AAAAAAAA".
+_ALIAS_IV_BYTES = bytes.fromhex("fbefbeffffff000000000000")
+_ALIAS_IV_B64 = base64.b64encode(_ALIAS_IV_BYTES).decode()
+
+
+def test_decode_iv_accepts_only_the_canonical_encoding():
+    """The canonical encoding decodes to the exact IV bytes."""
+    assert _ALIAS_IV_B64 == "++++////AAAAAAAA"
+    assert _decode_iv(_ALIAS_IV_B64) == _ALIAS_IV_BYTES
+
+
+@pytest.mark.parametrize(
+    "test_case, alias",
+    [
+        pytest.param("trailing newline", _ALIAS_IV_B64 + "\n", id="trailing_newline"),
+        pytest.param("leading space", " " + _ALIAS_IV_B64, id="leading_space"),
+        pytest.param("embedded line break", _ALIAS_IV_B64[:8] + "\n" + _ALIAS_IV_B64[8:], id="line_break"),
+        pytest.param("excess single padding", _ALIAS_IV_B64 + "=", id="excess_padding_single"),
+        pytest.param("excess double padding", _ALIAS_IV_B64 + "==", id="excess_padding_double"),
+        pytest.param("non-alphabet character", _ALIAS_IV_B64[:4] + "!" + _ALIAS_IV_B64[4:], id="non_alphabet"),
+        pytest.param("url-safe alphabet", base64.urlsafe_b64encode(_ALIAS_IV_BYTES).decode(), id="urlsafe"),
+    ],
+)
+def test_decode_iv_rejects_aliases(test_case: str, alias: str):
+    """Every non-canonical spelling of the same IV bytes is rejected.
+
+    Only one textual encoding of an IV is accepted, so two different encodings of
+    the same bytes can never produce two distinct replay records.
+    """
+    # Lenient decoding maps these aliases to the same bytes (except url-safe, which maps to
+    # different bytes); strict decoding must reject all of them.
+    assert alias != _ALIAS_IV_B64, test_case
+    with pytest.raises(ValueError, match="Malformed base64 in iv"):
+        _decode_iv(alias)

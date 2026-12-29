@@ -30,10 +30,11 @@ _AES_GCM_NONCE_SIZE = 12
 def _b64decode_strict(value: str, field_name: str) -> bytes:
     """Decode standard base64, accepting only the canonical encoding.
 
-    Rejects non-alphabet characters, incorrect or excess padding, and non-zero
-    padding bits. Lenient decoding would let different textual encodings map to
-    the same bytes, which must not happen for values used as replay-protection
-    identities.
+    Rejects non-alphabet characters, whitespace, incorrect or excess padding, and
+    non-zero padding bits. Used for values that act as replay-protection
+    identities (the IV), where lenient decoding would let different textual
+    encodings map to the same bytes. Other encrypted fields keep lenient decoding
+    for client compatibility; AES-GCM authenticates their decoded bytes.
 
     :raises ValueError: If *value* is not valid canonical base64.
     """
@@ -141,7 +142,8 @@ class Encryption:
 
             nonce[12B] ‖ ciphertext ‖ GCM-tag[16B]
         """
-        raw = _b64decode_strict(encrypted_key_b64, "encrypted_key")
+        # Lenient decoding (as before) on purpose: only the IV is a replay identity and is decoded strictly.
+        raw = base64.b64decode(encrypted_key_b64)
         nonce = raw[:_AES_GCM_NONCE_SIZE]
         ciphertext_with_tag = raw[_AES_GCM_NONCE_SIZE:]
         return AESGCM(shared_key).decrypt(nonce, ciphertext_with_tag, None)
@@ -159,5 +161,6 @@ class Encryption:
             ciphertext ‖ GCM-tag[16B]
         """
         iv = _decode_iv(iv_b64)
-        ciphertext_with_tag = _b64decode_strict(encrypted_data_b64, "encrypted_data")
+        # Lenient decoding (as before) on purpose: only the IV is a replay identity and is decoded strictly.
+        ciphertext_with_tag = base64.b64decode(encrypted_data_b64)
         return AESGCM(aes_key).decrypt(iv, ciphertext_with_tag, None)
