@@ -1,4 +1,6 @@
+import copy
 import os
+from typing import Any
 
 import pytest
 
@@ -39,6 +41,134 @@ def k8s_client() -> K8sClient:
     )
 
 
+FAKE_SECRET_NAMESPACE = "kyma-system"
+FAKE_SECRET_NAME = "eventing-nats-secret"
+FAKE_SECRET_PASSWORD_B64 = "ZmFrZS1wYXNzd29yZA=="  # base64("fake-password"), not a real credential.
+FAKE_SECRET_TOKEN = "fake-token"  # not a real credential.
+
+
+def _fake_secret() -> dict[str, Any]:
+    """Hardcoded Secret, shaped like the Kubernetes API returns it, carrying (fake) sensitive data."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "Opaque",
+        "metadata": {"name": FAKE_SECRET_NAME, "namespace": FAKE_SECRET_NAMESPACE},
+        "data": {"password": FAKE_SECRET_PASSWORD_B64},
+        "stringData": {"token": FAKE_SECRET_TOKEN},
+    }
+
+
+class _FakeResourceInstance:
+    """Minimal stand-in for the dynamic client's ResourceInstance."""
+
+    def __init__(self, data: dict[str, Any]):
+        self._data = data
+
+    def to_dict(self) -> dict[str, Any]:
+        return copy.deepcopy(self._data)
+
+
+class _FakeResourceList:
+    """Minimal stand-in for the dynamic client's list result."""
+
+    def __init__(self, items: list[dict[str, Any]]):
+        self.items = [_FakeResourceInstance(item) for item in items]
+
+
+class _FakeResource:
+    """Minimal stand-in for a resource of the dynamic client (supports list and get)."""
+
+    def __init__(self, objects: list[dict[str, Any]]):
+        self._objects = objects
+
+    def get(self, name: str | None = None, namespace: str = "") -> Any:
+        if name is None:
+            return _FakeResourceList([o for o in self._objects if namespace in ("", o["metadata"]["namespace"])])
+        for obj in self._objects:
+            if obj["metadata"]["name"] == name and obj["metadata"]["namespace"] == namespace:
+                return _FakeResourceInstance(obj)
+        raise LookupError(f"{namespace}/{name} not found in fake cluster")
+
+
+class _FakeResources:
+    def __init__(self, objects_by_kind: dict[str, list[dict[str, Any]]]):
+        self._objects_by_kind = objects_by_kind
+
+    def get(self, api_version: str, kind: str) -> _FakeResource:
+        return _FakeResource(self._objects_by_kind.get(kind, []))
+
+
+class _FakeDynamicClient:
+    """In-memory replacement of the dynamic client; exposes only what K8sClient uses for Secrets."""
+
+    def __init__(self, objects_by_kind: dict[str, list[dict[str, Any]]]):
+        self.resources = _FakeResources(objects_by_kind)
+
+
+@pytest.fixture
+def k8s_client_with_fake_secret(k8s_client: K8sClient) -> K8sClient:
+    """K8sClient (real code and real DataSanitizer) backed by an in-memory cluster holding one Secret.
+
+    The read-only test token must not read Secrets, so the Secret redaction can't be tested live.
+    """
+    k8s_client._dynamic_client = _FakeDynamicClient({"Secret": [_fake_secret()], "Event": []})
+    return k8s_client
+
+
+def _assert_secret_is_redacted(secret: dict[str, Any]) -> None:
+    assert secret["kind"] == "Secret"
+    assert secret["data"] == {}
+    assert secret.get("stringData", {}) == {}
+    # no sensitive value may survive anywhere in the object.
+    assert FAKE_SECRET_PASSWORD_B64 not in str(secret)
+    assert FAKE_SECRET_TOKEN not in str(secret)
+
+
+class TestK8sClientSecrets:
+    """Secret handling, tested against an in-memory Secret (live Secrets are not readable by the test token)."""
+
+    def test_list_secrets_redacts_data(self, k8s_client_with_fake_secret):
+        # when
+        result = k8s_client_with_fake_secret.list_resources(
+            api_version="v1", kind="Secret", namespace=FAKE_SECRET_NAMESPACE
+        )
+
+        # then
+        assert isinstance(result, list)
+        assert len(result) > 0
+        for item in result:
+            assert isinstance(item, dict)
+            assert item["apiVersion"] == "v1"
+            _assert_secret_is_redacted(item)
+
+    def test_get_secret_redacts_data(self, k8s_client_with_fake_secret):
+        # when
+        result = k8s_client_with_fake_secret.get_resource(
+            api_version="v1", kind="Secret", namespace=FAKE_SECRET_NAMESPACE, name=FAKE_SECRET_NAME
+        )
+
+        # then
+        assert isinstance(result, dict)
+        assert result["apiVersion"] == "v1"
+        assert result["metadata"]["name"] == FAKE_SECRET_NAME
+        assert result["metadata"]["namespace"] == FAKE_SECRET_NAMESPACE
+        _assert_secret_is_redacted(result)
+
+    def test_describe_secret_redacts_data(self, k8s_client_with_fake_secret):
+        # when
+        result = k8s_client_with_fake_secret.describe_resource(
+            api_version="v1", kind="Secret", namespace=FAKE_SECRET_NAMESPACE, name=FAKE_SECRET_NAME
+        )
+
+        # then
+        assert isinstance(result, dict)
+        assert result["metadata"]["name"] == FAKE_SECRET_NAME
+        assert result["metadata"]["namespace"] == FAKE_SECRET_NAMESPACE
+        _assert_secret_is_redacted(result)
+        assert isinstance(result["events"], list)
+
+
 class TestK8sClient:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -76,12 +206,6 @@ class TestK8sClient:
             (
                 "apps/v1",
                 "ReplicaSet",
-                "kyma-system",
-            ),
-            # Test case: should be able to list Secrets in a specific namespace.
-            (
-                "v1",
-                "Secret",
                 "kyma-system",
             ),
             # Test case: should be able to list Eventing CRs in a specific namespace.
@@ -131,13 +255,6 @@ class TestK8sClient:
                 "Deployment",
                 "kyma-system",
                 "eventing-manager",
-            ),
-            # Test case: should be able to get Secret.
-            (
-                "v1",
-                "Secret",
-                "kyma-system",
-                "eventing-nats-secret",
             ),
             # Test case: should be able to get Eventing CR.
             (
@@ -191,13 +308,6 @@ class TestK8sClient:
                 "Deployment",
                 "test-deployment-16",
                 "nginx",
-            ),
-            # Test case: should be able to describe Secret.
-            (
-                "v1",
-                "Secret",
-                "kyma-system",
-                "eventing-nats-secret",
             ),
             # Test case: should be able to describe Eventing CR.
             (
@@ -334,16 +444,25 @@ class TestK8sClient:
             assert isinstance(item, dict)
             assert item["type"] == "Warning"
 
-    @pytest.mark.parametrize(
-        "given_kind,given_namespace,given_name",
-        [
-            # Test case: should be able to get events for specific resource.
-            ("Function", "test-function-8", "func1"),
-        ],
-    )
-    def test_list_k8s_events_for_resource(self, k8s_client, given_kind, given_namespace, given_name):
+    def test_list_k8s_events_for_resource(self, k8s_client):
+        # Kubernetes drops events after ~1h (default), so no fixed resource is guaranteed to have events.
+        # Pick a resource that has events right now, like the sibling `test_list_k8s_events` tests rely on.
+        # given
+        all_events = k8s_client.list_k8s_events(namespace="")
+        involved_objects = [
+            event["involvedObject"]
+            for event in all_events
+            if event.get("involvedObject", {}).get("kind")
+            and event["involvedObject"].get("name")
+            and event["involvedObject"].get("namespace")
+        ]
+        assert len(involved_objects) > 0, "the test cluster has no namespaced events to test against"
+        given = involved_objects[0]
+
         # when
-        result = k8s_client.list_k8s_events_for_resource(kind=given_kind, namespace=given_namespace, name=given_name)
+        result = k8s_client.list_k8s_events_for_resource(
+            kind=given["kind"], namespace=given["namespace"], name=given["name"]
+        )
 
         # then
         # the return type should be a list.
@@ -351,8 +470,8 @@ class TestK8sClient:
         assert len(result) > 0
         for item in result:
             assert isinstance(item, dict)
-            assert item["involvedObject"]["kind"] == given_kind
-            assert item["involvedObject"]["name"] == given_name
+            assert item["involvedObject"]["kind"] == given["kind"]
+            assert item["involvedObject"]["name"] == given["name"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

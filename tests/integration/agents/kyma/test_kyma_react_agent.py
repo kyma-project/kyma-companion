@@ -727,12 +727,14 @@ GOAL_ACCURACY_TEST_CASES = [
     ),
     ReactAgentTestCase(
         name="Enable Kyma module - describes Busola UI navigation",
-        query="How do I enable the Istio module in my Kyma cluster?",
+        query="How to add eventing kyma module?",
         must_call_tools=[TOOL_SEARCH_KYMA_DOC],
         expected_goal=(
-            "In the Kyma Dashboard (Busola), navigate to Cluster Overview → Modify Modules or Configuration → Modules"
-            "Click 'Add' on the list of modules, find Istio, and click 'Add' from the UI."
-            "The dashboard navigation steps are described BEFORE any cli instructions."
+            "In the Kyma Dashboard (Busola), navigate to Cluster Overview → Modify Modules "
+            "(or Configuration → Modules). "
+            "Click 'Add' on the list of modules, find Eventing, and click 'Add' from the UI. "
+            "The dashboard navigation steps are described BEFORE any CLI instructions; "
+            "additional CLI or YAML alternatives after the dashboard steps are acceptable."
         ),
         max_tool_calls=4,
         min_response_length=50,
