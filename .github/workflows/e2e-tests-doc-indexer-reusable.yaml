@@ -31,11 +31,21 @@ jobs:
           ref: ${{ inputs.CHECKOUT_REF }}
           persist-credentials: false
 
+      # Keep CI actions on trusted main, separate from the test checkout above.
+      # Local actions do not require a remote uses reference pinned to a SHA.
+      - name: Checkout trusted CI actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kyma-project/kyma-companion
+          ref: main
+          path: .ci-actions
+          persist-credentials: false
+
       - name: Install Kubectl
-        uses: kyma-project/kyma-companion/.github/actions/setup-kubectl@main
+        uses: ./.ci-actions/.github/actions/setup-kubectl
 
       - name: Install K3d
-        uses: kyma-project/kyma-companion/.github/actions/setup-k3d@main
+        uses: ./.ci-actions/.github/actions/setup-k3d
 
       - name: Create K3d cluster
         run: |
