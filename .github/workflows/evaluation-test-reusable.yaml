@@ -50,11 +50,21 @@ jobs:
           allow-unsafe-pr-checkout: true
           persist-credentials: false
 
+      # Keep CI actions on trusted main, separate from the test checkout above.
+      # Local actions do not require a remote uses reference pinned to a SHA.
+      - name: Checkout trusted CI actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kyma-project/kyma-companion
+          ref: main
+          path: .ci-actions
+          persist-credentials: false
+
       - name: K3d Setup - Install Kubectl CLI
-        uses: kyma-project/kyma-companion/.github/actions/setup-kubectl@main
+        uses: ./.ci-actions/.github/actions/setup-kubectl
 
       - name: K3d Setup - Install K3d CLI
-        uses: kyma-project/kyma-companion/.github/actions/setup-k3d@main
+        uses: ./.ci-actions/.github/actions/setup-k3d
 
       - name: K3d Setup - Provision K3d cluster
         run: |
@@ -116,7 +126,7 @@ jobs:
         run: kubectl create namespace redis
 
       - name: Redis Setup - Deploy Redis using the digest-verified Helm chart
-        uses: kyma-project/kyma-companion/.github/actions/setup-redis-stack@main
+        uses: ./.ci-actions/.github/actions/setup-redis-stack
 
       - name: Redis Setup - Change NodePort
         run: |
@@ -194,7 +204,7 @@ jobs:
           ./../../scripts/shell/extract-python-version.sh
 
       - name: Evaluation Tests Setup - Install Python, uv and dependencies
-        uses: kyma-project/kyma-companion/.github/actions/setup-uv-python@main
+        uses: ./.ci-actions/.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           working-directory: tests/blackbox
