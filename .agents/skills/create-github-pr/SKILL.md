@@ -31,17 +31,16 @@ Before creating a PR, verify:
 
 ### Run Pre-commit Checks
 
-Sync the poetry dependencies.
+Sync the dependencies from the lock file.
 
 ```bash
-poetry install
-poetry sync
+uv sync --locked
 ```
 
 Run the local pre-commit task before opening a PR:
 
 ```bash
-poetry run poe pre-commit-check
+uv run poe pre-commit-check
 ```
 
 
