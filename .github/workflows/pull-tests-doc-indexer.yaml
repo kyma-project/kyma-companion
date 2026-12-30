@@ -1,4 +1,4 @@
-name: Doc Indexer Tests
+name: Doc Indexer Integration Tests
 
 on:
   pull_request_target:
@@ -15,17 +15,10 @@ permissions: read-all
 jobs:
   tests:
     runs-on: ubuntu-latest
-    environment: ${{ matrix.env_name }}
+    environment: e2e
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - test-type: unit
-          - test-type: integration
-            env_name: e2e
-    name: Tests (${{ matrix.test-type }})
+    name: Tests (integration)
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +26,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       - name: Extract Python version
         working-directory: ./doc_indexer
@@ -40,33 +34,13 @@ jobs:
           ../scripts/shell/extract-python-version.sh
           echo "Got PYTHON_VERSION=${PYTHON_VERSION}"
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        working-directory: ./doc_indexer
-        run: poetry install --with test
-
-      - name: Run unit tests
-        if: matrix.test-type == 'unit'
-        working-directory: ./doc_indexer
-        env:
-          LOG_LEVEL: "DEBUG"
-          DOCS_SOURCES_FILE_PATH: "./docs_sources.json"
-          DOCS_PATH: "/test-data"
-          DOCS_TABLE_NAME: "kc_pr_${{ github.event.pull_request.number }}"
-        run: |
-          poetry run poe test-unit
+          working-directory: ./doc_indexer
 
       - name: Run integration tests
-        if: matrix.test-type == 'integration'
         working-directory: ./doc_indexer
         env:
           LOG_LEVEL: "DEBUG"
@@ -77,4 +51,4 @@ jobs:
         run: |
           export CONFIG_PATH=$GITHUB_WORKSPACE/config/config.json
           echo "$DOC_INDEXER_TESTS_CONFIG" > "$CONFIG_PATH"
-          poetry run poe test-integration
+          uv run --no-sync poe test-integration

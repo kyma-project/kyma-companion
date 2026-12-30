@@ -126,6 +126,7 @@ DATABASE_URL = config("DATABASE_URL", None)
 DATABASE_PORT = config("DATABASE_PORT", cast=int, default=443)
 DATABASE_USER = config("DATABASE_USER", None)
 DATABASE_PASSWORD = config("DATABASE_PASSWORD", None)
+DATABASE_SCHEMA = config("DATABASE_SCHEMA", default="AIFORCE2").strip()  # Empty means the connection's default schema.
 DOCS_TABLE_NAME = config("DOCS_TABLE_NAME", default="kyma_docs")
 HANA_HEALTH_CHECK_CACHE_TTL_SECONDS = config(
     "HANA_HEALTH_CHECK_CACHE_TTL_SECONDS", default=300, cast=int
@@ -134,7 +135,6 @@ HANA_HEALTH_CHECK_CACHE_TTL_SECONDS = config(
 # Encryption (Base64 encoded)
 default_private_key_path = config_path.parent / "encryption_key.pem"
 ENCRYPTION_PRIVATE_KEY_PATH = config("ENCRYPTION_PRIVATE_KEY_PATH", default=default_private_key_path, cast=str)
-NONCE_REPLAY_WINDOW_SECONDS = config("NONCE_REPLAY_WINDOW_SECONDS", default=300, cast=int)  # 5 minutes
 
 # Token limits
 TOKEN_USAGE_RESET_INTERVAL = config("TOKEN_USAGE_RESET_INTERVAL", 86400, cast=int)  # 24 hours

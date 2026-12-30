@@ -1,0 +1,57 @@
+name: "Setup Python and uv dependencies"
+description: >-
+  Set up Python with actions/setup-python, install the pinned, SHA-256-verified uv and run
+  "uv sync --locked" in the given directory. uv uses the interpreter from setup-python and
+  never downloads one.
+
+inputs:
+  python-version:
+    description: "Python version to install"
+    required: true
+  working-directory:
+    description: "Directory of the uv project (the one with pyproject.toml and uv.lock)"
+    required: false
+    default: "."
+  args:
+    description: "Extra arguments passed to uv sync (e.g. --no-dev or --group test)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Python
+      id: setup-python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install uv from the pinned, SHA-256-verified release
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        # The script lives next to this action (also when it is used as kyma-project/...@main).
+        "${ACTION_PATH}/../../scripts/install-uv.sh" --dest-dir "${RUNNER_TEMP}/ci-tools/uv-bin"
+        echo "${RUNNER_TEMP}/ci-tools/uv-bin" >> "$GITHUB_PATH"
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        EXTRA_ARGS: ${{ inputs.args }}
+        # Use the interpreter from setup-python; never download or manage one.
+        UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+        UV_PYTHON_DOWNLOADS: never
+        UV_NO_MANAGED_PYTHON: "1"
+        UV_LINK_MODE: copy
+      run: |
+        # Export for later steps: "uv run" must find the same interpreter and settings.
+        {
+          echo "UV_PYTHON=${UV_PYTHON}"
+          echo "UV_PYTHON_DOWNLOADS=${UV_PYTHON_DOWNLOADS}"
+          echo "UV_NO_MANAGED_PYTHON=${UV_NO_MANAGED_PYTHON}"
+          echo "UV_LINK_MODE=${UV_LINK_MODE}"
+        } >> "$GITHUB_ENV"
+        # shellcheck disable=SC2086 # EXTRA_ARGS is meant to be split into arguments
+        uv sync --locked $EXTRA_ARGS

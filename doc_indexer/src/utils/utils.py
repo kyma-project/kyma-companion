@@ -1,3 +1,4 @@
+import http
 import os
 import re
 import shutil
@@ -15,6 +16,11 @@ from decouple import config
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class RepoNotFoundError(RuntimeError):
+    """Raised when a repository (or its archive) does not exist (HTTP 404)."""
+
 
 # Only GitHub is supported as a document source (see fetcher.source.SourceType).
 # codeload serves a gzipped tarball of any ref over anonymous HTTPS.
@@ -170,6 +176,8 @@ def download_repo(repo_url: str, dest_dir: str, ref: str = "HEAD") -> DownloadRe
             with urllib.request.urlopen(req, timeout=120) as resp, open(tar_path, "wb") as fh:  # noqa: S310
                 shutil.copyfileobj(resp, fh)
         except urllib.error.HTTPError as exc:
+            if exc.code == http.HTTPStatus.NOT_FOUND:
+                raise RepoNotFoundError(f"failed to download {tar_url}: HTTP {exc.code}") from exc
             raise RuntimeError(f"failed to download {tar_url}: HTTP {exc.code}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"failed to download {tar_url}: {exc.reason}") from exc

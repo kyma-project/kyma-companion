@@ -35,18 +35,10 @@ jobs:
         id: python-version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        run: poetry install --with dev
 
       - name: Create config.json
         run: |
@@ -54,7 +46,7 @@ jobs:
           echo '{"mock-key": "mock-value"}' > config/config.json
 
       - name: Run tests
-        run: poetry run poe test
+        run: uv run --no-sync poe test
 
   unit-tests-indexer:
     name: Release indexer unit tests
@@ -68,19 +60,11 @@ jobs:
         id: python-version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        working-directory: ./doc_indexer
-        run: poetry install --with test
+          working-directory: ./doc_indexer
 
       - name: Create config.json
         run: |
@@ -95,4 +79,4 @@ jobs:
           DOCS_SOURCES_FILE_PATH: "./docs_sources.json"
           DOCS_PATH: "/test-data"
           DOCS_TABLE_NAME: "kc_push_release_unit_tests"
-        run: poetry run poe test-unit
+        run: uv run --no-sync poe test-unit

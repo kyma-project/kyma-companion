@@ -29,22 +29,15 @@ jobs:
           # Safe: the `environment: e2e` gate above requires codeowner approval before
           # this job runs, so secrets are never exposed to unreviewed fork code.
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       - name: Extract Python version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        run: poetry install --with dev
 
       - name: Run integration tests
         env:
@@ -55,4 +48,4 @@ jobs:
         run: |
           echo "$COMPANION_TESTS_DEFAULT_CONFIG" \
             | jq --argjson override "${INTEGRATION_TEST_CONFIG:-"{}"}" '. * $override' > "$GITHUB_WORKSPACE/config/config.json"
-          poetry run poe test-integration
+          uv run --no-sync poe test-integration

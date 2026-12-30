@@ -105,18 +105,10 @@ jobs:
         id: python-version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        run: poetry install --with dev
 
       - name: Run integration tests
         env:
@@ -126,7 +118,7 @@ jobs:
         run: |
           echo "$COMPANION_TESTS_DEFAULT_CONFIG" \
             | jq --argjson override "${INTEGRATION_TEST_CONFIG:-"{}"}" '. * $override' > "$GITHUB_WORKSPACE/config/config.json"
-          poetry run poe test-integration
+          uv run --no-sync poe test-integration
 
   run-integration-tests-indexer:
     ## **IMPORTANT**: If any changes are made to how to run the integration tests
@@ -156,19 +148,11 @@ jobs:
         id: python-version
         run: ./scripts/shell/extract-python-version.sh
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Python and install dependencies
+        uses: ./.github/actions/setup-uv-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        working-directory: ./doc_indexer
-        run: poetry install --with test
+          working-directory: ./doc_indexer
 
       - name: Run integration tests
         working-directory: ./doc_indexer
@@ -182,7 +166,7 @@ jobs:
         run: |
           export CONFIG_PATH=$GITHUB_WORKSPACE/config/config.json
           echo "$DOC_INDEXER_TESTS_CONFIG" > "$CONFIG_PATH"
-          poetry run poe test-integration
+          uv run --no-sync poe test-integration
 
   get-image-sha:
     name: Get Release branch head commit SHA
@@ -214,11 +198,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-
-      - name: Install requirements
-        run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       # The check runs are created by release-unit-tests.yaml (push to release-**).
       # The script fails after TIMEOUT if a check run does not exist (e.g. the head commit
@@ -332,11 +311,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-
-      - name: Install requirements
-        run: |
-          pip install -r ./scripts/python/wait-for-commit-check/requirements.txt
 
       - name: wait for build companion
         env:

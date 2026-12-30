@@ -1,0 +1,18 @@
+name: "Setup kubectl (digest-verified)"
+description: >-
+  Install the kubectl version pinned in .github/ci-tools/pins.env. The binary is downloaded from
+  a fixed-version URL and its SHA-256 is verified against the committed digest before it is executed.
+  Fails on download failure, missing digest or mismatch. linux/amd64 only.
+
+# Maintainers: version and digest live in .github/ci-tools/pins.env (bump instructions are there).
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install kubectl
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        "${ACTION_PATH}/../../scripts/install-ci-tool.sh" kubectl --bin-dir "${RUNNER_TEMP}/ci-tools/bin"
+        echo "${RUNNER_TEMP}/ci-tools/bin" >> "$GITHUB_PATH"

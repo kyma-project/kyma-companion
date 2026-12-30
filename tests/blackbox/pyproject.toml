@@ -1,7 +1,3 @@
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
-
 [project]
 name = "Kyma-Companion-Blackbox-Tests"
 version = "0.1.0"
@@ -16,36 +12,44 @@ authors = [
 ]
 requires-python = "==3.14.*"
 dependencies = [
-  "cryptography (>=50.0.2,<51.0.0)",
-  "github-action-utils (>=2.0.0,<3.0.0)",
-  "python-decouple (>=3.8,<4.0)",
-  "redis (>=8.1.0,<9.0.0)",
-  "requests (>=2.34.2,<3.0.0)",
-  "sap-ai-sdk-gen[all] (>=7.4.1,<8.0.0)"
+  "cryptography>=50.0.2,<51.0.0",
+  "github-action-utils>=2.0.0,<3.0.0",
+  "python-decouple>=3.8,<4.0",
+  "redis>=8.1.0,<9.0.0",
+  "requests>=2.34.2,<3.0.0",
+  "sap-ai-sdk-gen[all]>=7.4.1,<8.0.0"
 ]
-[tool.poetry]
-package-mode = false
 
-[tool.poetry.group.test.dependencies]
-deepeval = "^4.3.2"
-fakeredis = "^2.40.0"
-prettytable = "^3.18.0"
-pytest = "^9.2.0"
-pytest-asyncio = "^1.4.1"
-pytest-dotenv = "^0.5.2"
-pytest-mock = "^3.17.0"
-pytest-rerunfailures = "^16.7"
-pyyaml = "^6.0.3"
-termcolor = "^3.3.0"
-types-pyyaml = "^6.0.12.20260906"
+[dependency-groups]
+dev = [
+  "ipython>=9.17.1,<10.0.0",
+  "mypy>=2.4.0,<3.0.0",
+  "poethepoet>=0.49.0,<0.50.0",
+  "ruff>=0.17.3,<0.18.0",
+  "types-requests>=2.33.0.20261006,<3.0.0"
+]
+test = [
+  "deepeval>=4.3.2,<5.0.0",
+  "fakeredis>=2.40.0,<3.0.0",
+  "prettytable>=3.18.0,<4.0.0",
+  "pytest>=9.2.0,<10.0.0",
+  "pytest-asyncio>=1.4.1,<2.0.0",
+  "pytest-dotenv>=0.5.2,<0.6.0",
+  "pytest-mock>=3.17.0,<4.0.0",
+  "pytest-rerunfailures>=16.7,<17.0.0",
+  "pyyaml>=6.0.3,<7.0.0",
+  "termcolor>=3.3.0,<4.0.0",
+  "types-pyyaml>=6.0.12.20260906,<7.0.0"
+]
 
-[tool.poetry.group.dev.dependencies]
-ipython = "^9.17.1"
-mypy = "^2.4.0"
-poethepoet = "^0.49.0"
-poetry-plugin-sort = "^0.3.0"
-ruff = "^0.17.3"
-types-requests = "^2.33.0.20261006"
+[tool.uv]
+# Supply-chain cooldown: only consider package versions published on or before this
+# timestamp (UTC). Bump it deliberately (about 7 days behind today) and run `uv lock`.
+exclude-newer = "2026-12-07T10:00:00Z"
+# Not an installable package: only its dependencies are installed.
+package = false
+# `uv sync` installs these dependency groups by default.
+default-groups = ["dev", "test"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
@@ -63,8 +67,7 @@ codecheck = ["lint", "typecheck", "format"]
 format-fix = "ruff format ."
 lint-fix = "ruff check . --fix"
 code-fix = ["format-fix", "lint-fix"]
-sort = "poetry sort"
 lock-check = "bash ${POE_ROOT}/../../scripts/shell/lock-check.sh"
 lock-fix = "bash ${POE_ROOT}/../../scripts/shell/lock-sync.sh"
-pre-commit-check = ["sort", "code-fix", "lock-check", "codecheck"]
+pre-commit-check = ["code-fix", "lock-check", "codecheck"]
 run-a2a-evaluation = "python src/run_a2a_evaluation.py"

@@ -12,6 +12,7 @@ Wire formats expected by :py:meth:`Encryption.decrypt`:
 """
 
 import base64
+import binascii
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
@@ -24,6 +25,35 @@ from services.encryption_cache import IEncryptionCache
 _ECDH_CURVE = ec.SECP521R1()
 _HKDF_INFO = b"ecdh-key-exchange"
 _AES_GCM_NONCE_SIZE = 12
+
+
+def _b64decode_strict(value: str, field_name: str) -> bytes:
+    """Decode standard base64, accepting only the canonical encoding.
+
+    Rejects non-alphabet characters, whitespace, incorrect or excess padding, and
+    non-zero padding bits. Used for values that act as replay-protection
+    identities (the IV), where lenient decoding would let different textual
+    encodings map to the same bytes. Other encrypted fields keep lenient decoding
+    for client compatibility; AES-GCM authenticates their decoded bytes.
+
+    :raises ValueError: If *value* is not valid canonical base64.
+    """
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise ValueError(f"Malformed base64 in {field_name}") from e
+    # validate=True still accepts non-zero padding bits (e.g. "QR==" decodes like "QQ==").
+    if base64.b64encode(decoded).decode("ascii") != value:
+        raise ValueError(f"Malformed base64 in {field_name}")
+    return decoded
+
+
+def _decode_iv(iv_b64: str) -> bytes:
+    """Decode and validate the 12-byte AES-GCM payload nonce."""
+    iv = _b64decode_strict(iv_b64, "iv")
+    if len(iv) != _AES_GCM_NONCE_SIZE:
+        raise ValueError(f"IV must be {_AES_GCM_NONCE_SIZE} bytes, got {len(iv)}")
+    return iv
 
 
 class Encryption:
@@ -62,15 +92,22 @@ class Encryption:
             ECDH public key (e.g. a session Id).
         :param encrypted_data: base64(payload ciphertext ‖ GCM-tag[16B])
         :returns: Decrypted data as a ``bytes``.
+        :raises ValueError: If the session is unknown, an input is malformed, or
+            the nonce was already used (replay).
+
+        The nonce is recorded only after the payload has been authenticated by
+        AES-GCM, so unauthenticated requests cannot create replay records.
         """
         client_public_key_b64 = await self._get_client_public_key(client_public_key_id)
         if not client_public_key_b64:
             raise ValueError(f"Client public key not found: {client_public_key_id}")
-        if not await self._encryption_cache.is_nonce_allowed(client_public_key_id, iv):
-            raise ValueError("Replay attack detected: nonce already used outside the allowed window")
+        iv_bytes = _decode_iv(iv)
         shared_key = self._derive_shared_key(client_public_key_b64)
         aes_key = self._decrypt_aes_key(encrypted_key, shared_key)
-        return self._decrypt_data(encrypted_data, aes_key, iv)
+        plaintext = self._decrypt_data(encrypted_data, aes_key, iv)
+        if not await self._encryption_cache.consume_nonce(client_public_key_id, iv_bytes):
+            raise ValueError("Replay detected: nonce already used")
+        return plaintext
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -105,6 +142,7 @@ class Encryption:
 
             nonce[12B] ‖ ciphertext ‖ GCM-tag[16B]
         """
+        # Lenient decoding (as before) on purpose: only the IV is a replay identity and is decoded strictly.
         raw = base64.b64decode(encrypted_key_b64)
         nonce = raw[:_AES_GCM_NONCE_SIZE]
         ciphertext_with_tag = raw[_AES_GCM_NONCE_SIZE:]
@@ -122,8 +160,7 @@ class Encryption:
 
             ciphertext ‖ GCM-tag[16B]
         """
-        iv = base64.b64decode(iv_b64)
-        if len(iv) != _AES_GCM_NONCE_SIZE:
-            raise ValueError(f"IV must be {_AES_GCM_NONCE_SIZE} bytes, got {len(iv)}")
+        iv = _decode_iv(iv_b64)
+        # Lenient decoding (as before) on purpose: only the IV is a replay identity and is decoded strictly.
         ciphertext_with_tag = base64.b64decode(encrypted_data_b64)
         return AESGCM(aes_key).decrypt(iv, ciphertext_with_tag, None)

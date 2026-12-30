@@ -11,7 +11,7 @@
 ### - SOURCE_CLUSTER_AUTH_TOKEN: The auth token of the K8s cluster.
 ###
 ### Then run the script using the following command (terminal dir: kyma-companion/):
-### poetry run python scripts/python/k8s_resources_discovery.py
+### uv run python scripts/python/k8s_resources_discovery.py
 
 
 import json

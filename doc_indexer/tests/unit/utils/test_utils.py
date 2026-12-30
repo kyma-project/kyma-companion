@@ -1,12 +1,15 @@
 import io
 import os
 import tarfile
+import urllib.error
 import urllib.request
+from http.client import HTTPMessage
 from unittest.mock import patch
 
 import pytest
 
 from utils.utils import (
+    RepoNotFoundError,
     _archive_url,
     _parse_github_repo,
     _request_headers,
@@ -219,6 +222,34 @@ def test_download_repo_raises_on_malformed_commit_header(tmp_path):
         pytest.raises(RuntimeError, match="cannot read commit sha"),
     ):
         download_repo(repo_url, str(tmp_path))
+
+
+def _http_error(url: str, code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(url, code, "err", HTTPMessage(), None)
+
+
+def test_download_repo_raises_repo_not_found_on_404(tmp_path):
+    """A 404 raises RepoNotFoundError (a RuntimeError subclass) so callers can skip the repo."""
+    repo_url = "https://github.com/kyma-project/warden.git"
+
+    with (
+        patch("utils.utils.urllib.request.urlopen", side_effect=_http_error(repo_url, 404)),
+        pytest.raises(RepoNotFoundError, match="HTTP 404"),
+    ):
+        download_repo(repo_url, str(tmp_path))
+
+
+def test_download_repo_raises_plain_runtime_error_on_other_http_errors(tmp_path):
+    """Non-404 HTTP errors (e.g. 500) must not be treated as 'repo not found'."""
+    repo_url = "https://github.com/kyma-project/warden.git"
+
+    with (
+        patch("utils.utils.urllib.request.urlopen", side_effect=_http_error(repo_url, 500)),
+        pytest.raises(RuntimeError, match="HTTP 500") as exc_info,
+    ):
+        download_repo(repo_url, str(tmp_path))
+
+    assert not isinstance(exc_info.value, RepoNotFoundError)
 
 
 def _make_redirect_request(orig_url: str, new_url: str):

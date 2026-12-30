@@ -35,7 +35,7 @@ from utils.settings import (
 
 # integration test configurations.
 integration_test_mini_evaluator_model_name = "gpt-4.1-mini"
-integration_test_main_evaluator_model_name = "gpt-4.1"
+integration_test_main_evaluator_model_name = "anthropic--claude-4.6-sonnet"
 
 
 def get_free_port_in_range(start_port=60000, end_port=60999, host="127.0.0.1") -> int:
