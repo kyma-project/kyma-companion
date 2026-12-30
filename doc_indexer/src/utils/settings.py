@@ -72,6 +72,7 @@ DATABASE_PASSWORD = str(config("DATABASE_PASSWORD", default=""))
 DATABASE_SCHEMA = str(config("DATABASE_SCHEMA", default="AIFORCE2")).strip()
 
 INDEX_TO_FILE = bool(config("INDEX_TO_FILE", default=False))
+MAX_CHUNK_TOKEN_COUNT = int(config("MAX_CHUNK_TOKEN_COUNT", default=1000))
 
 
 def get_embedding_model_config(name: str) -> ModelConfig:
