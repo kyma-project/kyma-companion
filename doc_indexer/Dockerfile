@@ -36,7 +36,7 @@
 # changing the ARG and the checksum together.
 
 # --- Stage 1: builder ---------------------------------------------------------
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:94fa13e26d449f7d78dbcd02d12ea37a0da80d24fcc3e1f17b95d515dec607a7 AS builder
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1 AS builder
 
 ARG PYTHON_VERSION=3.14.10
 ARG GLIBC_MIN=2.44
